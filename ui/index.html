@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lustre</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <div class="ambient ambient-a"></div><div class="ambient ambient-b"></div>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand"><div class="brand-mark">✦</div><div><b>LUSTRE</b><small>IMAGE WORKSPACE</small></div></div>
+      <div class="nav-label">WORKSPACE</div>
+      <button class="nav active" data-page="home"><span>⌂</span> Overview</button>
+      <button class="nav" data-page="background"><span>✧</span> Background remover</button>
+      <button class="nav" data-page="convert"><span>◈</span> Convert images</button>
+      <button class="nav" data-page="pdf"><span>▤</span> Create PDF</button>
+      <div class="sidebar-bottom"><div class="privacy-dot"></div><div><b>Processed locally</b><small>Your files stay on this device.</small></div></div>
+    </aside>
+    <main class="main">
+      <header class="topbar"><div><div class="eyebrow">YOUR CREATIVE TOOLKIT</div><h1 id="pageTitle">Image workspace</h1></div><div class="top-actions"><span class="local-pill"><i></i> LOCAL ENGINE</span><button class="btn btn-primary" id="addFiles">＋ Add images</button></div></header>
+      <section class="content">
+        <section class="hero">
+          <div class="hero-copy"><div class="eyebrow blue">MADE FOR YOUR FLOW</div><h2>Make every image<br><em>work harder.</em></h2><p>Clean cutouts, flexible formats and polished documents — all on your device.</p><button class="btn btn-light" id="heroAdd">Choose images <span>↗</span></button></div>
+          <div class="hero-art"><div class="orb orb-one"></div><div class="orb orb-two"></div><div class="glass-tile tile-back">✧</div><div class="glass-tile tile-front"><span>IMAGE</span><b>STUDIO</b><i>✦</i></div><div class="orbit orbit-a"></div><div class="orbit orbit-b"></div></div>
+        </section>
+        <div class="section-head"><div><div class="eyebrow">TOOLS</div><h3>Choose your workflow</h3></div><span class="subtle">Three focused tools · one local workspace</span></div>
+        <div class="tool-grid">
+          <button class="tool-card" data-action="cutout"><div class="tool-icon blue-icon">✧</div><b>Remove background</b><p>AI-powered transparent PNG cutouts.</p><span class="card-link">Open tool <i>↗</i></span></button>
+          <button class="tool-card" data-action="png"><div class="tool-icon mint-icon">◈</div><b>Convert images</b><p>PNG, JPG, WEBP, BMP, TIFF and ICO.</p><span class="card-link">Open tool <i>↗</i></span></button>
+          <button class="tool-card" data-action="pdf"><div class="tool-icon violet-icon">▤</div><b>Create PDF</b><p>Combine a batch of images into one PDF.</p><span class="card-link">Open tool <i>↗</i></span></button>
+        </div>
+        <div class="work-grid">
+          <section class="panel files-panel"><div class="panel-head"><div><div class="eyebrow">INPUT</div><h3>Your files <span id="fileCount">0</span></h3></div><button class="text-btn" id="clearFiles">Clear all</button></div><div id="dropZone" class="drop-zone"><div class="drop-symbol">＋</div><b>Drop images into your workflow</b><span>or <button id="inlineAdd" class="inline-link">browse files</button></span></div><div id="fileList" class="file-list"></div></section>
+          <section class="panel run-panel"><div class="eyebrow">PROCESSING</div><h3>Ready when you are.</h3><p class="panel-desc">Choose a tool, add your images, then run the workflow.</p><div class="ai-status" id="aiStatus"><i></i><span>Checking AI engine…</span></div><div class="progress-track"><div id="progressBar"></div></div><div class="progress-meta"><span id="progressText">Waiting for files</span><b id="progressPct">0%</b></div><div class="run-actions"><button class="btn btn-primary run-btn" data-run="cutout">Remove background</button><button class="btn btn-secondary" data-run="png">Convert to PNG</button><button class="btn btn-secondary" data-run="pdf">Create PDF</button></div><div class="output-row"><span>Save to</span><button id="chooseOutput" class="text-btn path-btn">Choose output folder</button></div><button id="openOutput" class="open-folder">↗ Open output folder</button></section>
+        </div>
+        <footer><span>✦ LUSTRE <small>PRISM EDITION</small></span><span>PRIVATE BY DESIGN · RUNS LOCALLY</span></footer>
+      </section>
+    </main>
+  </div>
+  <div id="toast" class="toast"></div>
+</body>
+</html>
