@@ -1,4 +1,4 @@
-"""
+""" 
 Lustre engine — local image work.
 
 Everything runs on this computer. No uploads, no watermark.
@@ -149,7 +149,10 @@ def ai_diagnostics() -> list[str]:
     if not (AI_DIR / "remove.js").is_file():
         problems.append(f"AI worker is missing: {AI_DIR / 'remove.js'}")
     if not any(model.is_file() for model in (ISNET, U2NET, HUMAN)):
-        problems.append("No ONNX model found. Run setup.bat to download and verify the IS-Net model.")
+        problems.append(
+            "No ONNX model found. Run setup.bat to download and verify the IS-Net model "
+            "(manual model setup: run ai\\setup-model.ps1)."
+        )
     for package in ("onnxruntime-node", "sharp"):
         if not (AI_DIR / "node_modules" / package / "package.json").is_file():
             problems.append(f"Node dependency '{package}' is missing. Run setup.bat to install AI dependencies.")
@@ -288,11 +291,11 @@ def cutout(src: str | Path, outdir: Path, emit) -> Path:
             print("[cutout] Using explicitly enabled basic GrabCut fallback", flush=True)
             grabcut_cutout(src, dest, emit)
         else:
-            details = "\n".join(f"• {item}" for item in ai_diagnostics())
+            details = "\\n".join(f"• {item}" for item in ai_diagnostics())
             raise RuntimeError(
-                "The AI background remover is not ready.\n\n"
+                "The AI background remover is not ready.\\n\\n"
                 + (details or "Unknown AI setup problem.")
-                + "\n\nRun setup.bat to install or repair the complete environment."
+                + "\\n\\nRun setup.bat to install or repair the complete environment."
             )
     except Exception:
         dest.unlink(missing_ok=True)
@@ -302,7 +305,6 @@ def cutout(src: str | Path, outdir: Path, emit) -> Path:
 
 
 # --------------------------------------------------------------- conversion
-
 def convert(src: str | Path, fmt: str, outdir: Path, emit) -> Path:
     src = Path(src)
     if fmt not in FORMATS:
@@ -379,7 +381,6 @@ def make_pdf(paths: list[str | Path], outdir: Path, emit) -> Path:
 
 
 # ---------------------------------------------------------------- pipeline
-
 ACTIONS = ("cutout", "png", "jpg", "webp", "pdf", "ico", "bmp", "tiff")
 
 
