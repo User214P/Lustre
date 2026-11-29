@@ -3,3 +3,5 @@ numpy>=1.24
 opencv-python>=4.8
 pillow-heif>=0.15
 pywin32>=312; platform_system == "Windows"
+PyQt6>=6.7
+PyQt6-WebEngine>=6.7

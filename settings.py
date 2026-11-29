@@ -20,18 +20,19 @@ import engine
 
 ROOT = Path(__file__).resolve().parent
 CONFIG = Path(os.environ.get("APPDATA") or ROOT) / "Lustre" / "config.json"
-BG = "#0c0d12"
-SIDEBAR = "#11131a"
-PANEL = "#171a23"
-PANEL_HOVER = "#202431"
-BORDER = "#282d3a"
-TEXT = "#f2f4fa"
-MUTED = "#929bad"
-ACCENT = "#9a8cff"
-ACCENT_DARK = "#6558c8"
-GREEN = "#65d6ad"
-RED = "#ff7d91"
-FONT = "Segoe UI"
+# Shared with the cursor surfaces: deep graphite, cool blue and mint.
+BG = "#090d13"
+SIDEBAR = "#0e141d"
+PANEL = "#151f2b"
+PANEL_HOVER = "#1c2b3a"
+BORDER = "#293a4b"
+TEXT = "#f4f8fc"
+MUTED = "#9aabba"
+ACCENT = "#66bef4"
+ACCENT_DARK = "#397eae"
+GREEN = "#64e1be"
+RED = "#ff7e97"
+FONT = "Merta Sans"
 WM_APP_SETTINGS = 0x8000 + 9
 
 

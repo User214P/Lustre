@@ -1,4 +1,4 @@
-"""
+""" 
 Lustre engine — local image work.
 
 Everything runs on this computer. No uploads, no watermark.
@@ -129,14 +129,38 @@ def _save_kwargs(img: Image.Image) -> dict:
 
 # ------------------------------------------------------------------ cutout
 
+def ai_diagnostics() -> list[str]:
+    """Return actionable reasons why the local AI worker cannot start."""
+    problems: list[str] = []
+    node = shutil.which("node")
+    if node is None:
+        problems.append("Node.js 20.9+ was not found on PATH. Run setup.bat again or install Node.js LTS.")
+    else:
+        try:
+            version = subprocess.run(
+                [node, "--version"], capture_output=True, text=True,
+                timeout=10, check=True,
+            ).stdout.strip().lstrip("v")
+            major, minor, *_ = (int(part) for part in version.split("."))
+            if (major, minor) < (20, 9):
+                problems.append(f"Node.js {version} is too old; version 20.9 or newer is required.")
+        except Exception as exc:
+            problems.append(f"Could not verify Node.js: {exc}")
+    if not (AI_DIR / "remove.js").is_file():
+        problems.append(f"AI worker is missing: {AI_DIR / 'remove.js'}")
+    if not any(model.is_file() for model in (ISNET, U2NET, HUMAN)):
+        problems.append(
+            "No ONNX model found. Run setup.bat to download and verify the IS-Net model "
+            "(manual model setup: run ai\\setup-model.ps1)."
+        )
+    for package in ("onnxruntime-node", "sharp"):
+        if not (AI_DIR / "node_modules" / package / "package.json").is_file():
+            problems.append(f"Node dependency '{package}' is missing. Run setup.bat to install AI dependencies.")
+    return problems
+
+
 def ai_available() -> bool:
-    models = (HUMAN, ISNET, U2NET)
-    return (
-        shutil.which("node") is not None
-        and (AI_DIR / "remove.js").is_file()
-        and any(model.is_file() for model in models)
-        and (AI_DIR / "node_modules").is_dir()
-    )
+    return not ai_diagnostics()
 
 
 def ai_model() -> Path | None:
@@ -267,10 +291,11 @@ def cutout(src: str | Path, outdir: Path, emit) -> Path:
             print("[cutout] Using explicitly enabled basic GrabCut fallback", flush=True)
             grabcut_cutout(src, dest, emit)
         else:
+            details = "\n".join(f"• {item}" for item in ai_diagnostics())
             raise RuntimeError(
-                "The AI background remover is not ready. Run "
-                "ai\\setup-model.ps1, then run 'npm ci' inside the ai folder. "
-                "For the basic non-AI fallback only, set LUSTRE_ALLOW_GRABCUT=1."
+                "The AI background remover is not ready.\n\n"
+                + (details or "Unknown AI setup problem.")
+                + "\n\nRun setup.bat to install or repair the complete environment."
             )
     except Exception:
         dest.unlink(missing_ok=True)
@@ -280,7 +305,6 @@ def cutout(src: str | Path, outdir: Path, emit) -> Path:
 
 
 # --------------------------------------------------------------- conversion
-
 def convert(src: str | Path, fmt: str, outdir: Path, emit) -> Path:
     src = Path(src)
     if fmt not in FORMATS:
@@ -357,7 +381,6 @@ def make_pdf(paths: list[str | Path], outdir: Path, emit) -> Path:
 
 
 # ---------------------------------------------------------------- pipeline
-
 ACTIONS = ("cutout", "png", "jpg", "webp", "pdf", "ico", "bmp", "tiff")
 
 
