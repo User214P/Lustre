@@ -86,14 +86,14 @@ CARD_TILE_BOT_ON = (94, 72, 240, 255)
 
 OPTIONS = [
     # key, label, hint, glyph
-    ("cutout", "Remove Background", "AI cutout", "sparkle"),
-    ("png", "PNG", "Lossless export", "layers"),
-    ("jpg", "JPG", "Compact photo", "photo"),
-    ("webp", "WEBP", "Modern web", "globe"),
-    ("pdf", "PDF", "Page document", "page"),
-    ("ico", "ICO", "App icon", "icon"),
-    ("bmp", "BMP", "Legacy bitmap", "grid"),
-    ("tiff", "TIFF", "Print ready", "printer"),
+    ("cutout", "Remove Background", "Erase backdrop · transparent PNG", "sparkle"),
+    ("png", "Convert to PNG", "Lossless image · keep full quality", "layers"),
+    ("jpg", "Convert to JPG", "Smaller photo · broad compatibility", "photo"),
+    ("webp", "Convert to WEBP", "Modern format · smaller files", "globe"),
+    ("pdf", "Create PDF", "Combine selected images into a document", "page"),
+    ("ico", "Convert to ICO", "Create an app or desktop icon", "icon"),
+    ("bmp", "Convert to BMP", "Export an uncompressed bitmap", "grid"),
+    ("tiff", "Convert to TIFF", "High-quality print and archive format", "printer"),
 ]
 
 _TITLES = {key: label for key, label, _hint, _glyph in OPTIONS}

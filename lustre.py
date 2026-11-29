@@ -1350,7 +1350,10 @@ class LustreApp:
                               PANEL_W, PANEL_H)
         if hit == "close":
             return True, -1
-        return False, int(hit) if isinstance(hit, int) else -1
+        if isinstance(hit, int) and hit >= 0:
+            center = self.panel_hover if self.panel_hover >= 0 else 0
+            return False, (center + hit - 2) % len(render.OPTIONS)
+        return False, -1
 
     def _begin_wheel_gesture(self, direction: int) -> None:
         files = read_explorer_selected_files()
