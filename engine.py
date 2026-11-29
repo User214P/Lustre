@@ -288,10 +288,11 @@ def cutout(src: str | Path, outdir: Path, emit) -> Path:
             print("[cutout] Using explicitly enabled basic GrabCut fallback", flush=True)
             grabcut_cutout(src, dest, emit)
         else:
+            details = "\\n".join(f"• {item}" for item in ai_diagnostics())
             raise RuntimeError(
-                "The AI background remover is not ready. Run "
-                "ai\\setup-model.ps1, then run 'npm ci' inside the ai folder. "
-                "For the basic non-AI fallback only, set LUSTRE_ALLOW_GRABCUT=1."
+                "The AI background remover is not ready.\\n\\n"
+                + (details or "Unknown AI setup problem.")
+                + "\\n\\nRun setup.bat to install or repair the complete environment."
             )
     except Exception:
         dest.unlink(missing_ok=True)
