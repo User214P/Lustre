@@ -754,6 +754,7 @@ class LustreApp:
         self.panel_y = 0
         self.panel_hover = -1
         self.panel_center = False
+        self.panel_wheel_mode = False
         self.panel_alpha = 255
         self.panel_focus = 1.0
         self.panel_img: Image.Image | None = None
@@ -922,22 +923,10 @@ class LustreApp:
         return True
 
     def _register_hotkey(self) -> None:
-        ok = register_hotkey(self.host, HOTKEY_MAIN,
-                             MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_SPACE)
-        if ok:
-            self.hotkey_ok = True
-            self.hotkey_label = "Ctrl+Alt+Space"
-            return
-        ok = register_hotkey(self.host, HOTKEY_MAIN,
-                             MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_SPACE)
-        if ok:
-            self.hotkey_ok = True
-            self.hotkey_label = "Ctrl+Shift+Space"
-            self.hotkey_notice = True
-            log("Ctrl+Alt+Space is taken; using Ctrl+Shift+Space")
-            return
-        self.hotkey_label = "No shortcut"
-        log(f"RegisterHotKey failed: {get_last_error()}")
+        # Lustre is invoked only by the Ctrl+Shift + mouse-wheel gesture.
+        self.hotkey_ok = True
+        self.hotkey_label = "Ctrl+Shift + Scroll"
+        log("Lustre ready for Ctrl+Shift + mouse-wheel")
 
     def _add_tray(self) -> None:
         if not self.host or not self.icon:
@@ -1166,8 +1155,9 @@ class LustreApp:
                         self.panel_dir = 0
                     self._repaint_panel()
                 self._tick_panel_focus()
-                self._poll_panel_hover()
-                self._poll_panel_keys()
+                if not self.panel_wheel_mode:
+                    self._poll_panel_hover()
+                    self._poll_panel_keys()
             elif self.panel_dir < 0:
                 self._tick_panel_close()
             if (not self.panel_open and self.panel_dir >= 0
@@ -1263,7 +1253,7 @@ class LustreApp:
             self._open_panel()
 
     def _open_panel(self, x: int | None = None, y: int | None = None,
-                    use_clipboard: bool = True) -> None:
+                    use_clipboard: bool = True, wheel_mode: bool = False) -> None:
         if not self.panel:
             return
         if self.panel_open:
@@ -1280,8 +1270,9 @@ class LustreApp:
             PANEL_W, PANEL_H, work)
         self.panel_center_at = (self.panel_x + PANEL_W // 2,
                                 self.panel_y + PANEL_H // 2)
-        self.panel_hover = -1
+        self.panel_hover = 0 if wheel_mode else -1
         self.panel_center = False
+        self.panel_wheel_mode = bool(wheel_mode)
         self.panel_focus = 1.0
         self.panel_alpha = 0
         self.panel_dir = 1
@@ -1310,6 +1301,7 @@ class LustreApp:
         self.panel_open = False
         self.panel_hover = -1
         self.panel_center = False
+        self.panel_wheel_mode = False
         self.key_prev.clear()
         if animate and self.panel and self.panel_img is not None:
             self.panel_dir = -1
@@ -1362,15 +1354,17 @@ class LustreApp:
 
     def _begin_wheel_gesture(self, direction: int) -> None:
         files = read_explorer_selected_files()
-        if not files:
-            files = [p for p in read_clipboard_files() if is_image(p)]
         if not self.wheel_gesture_active or self.job_busy or not files:
             self.wheel_gesture_active = False
+            if not files and not self.job_busy:
+                self._show_toast("Select image files first",
+                    "Select images in File Explorer, then Ctrl + Shift + scroll.",
+                    "error")
             return
         if not self._set_staged(files, quiet=True):
             self.wheel_gesture_active = False
             return
-        self._open_panel(*self.wheel_anchor, use_clipboard=False)
+        self._open_panel(*self.wheel_anchor, use_clipboard=False, wheel_mode=True)
         self._panel_wheel(direction)
 
     def _reload_settings(self) -> None:
@@ -1388,9 +1382,9 @@ class LustreApp:
             return
         n = len(render.OPTIONS)
         if self.panel_hover < 0:
-            self.panel_hover = 0 if direction > 0 else n - 1
+            self.panel_hover = 0
         else:
-            self.panel_hover = max(0, min(n - 1, self.panel_hover + direction))
+            self.panel_hover = (self.panel_hover - (1 if direction > 0 else -1)) % n
         self.panel_focus = 0.0
         self._refresh_panel(0.0)
 
@@ -1970,25 +1964,29 @@ class LustreApp:
         self.job_busy = True
         self.job_action = action
         self.job_files = list(files)
-        self.job_output_dir = Path(self.output_dir)
+        output_mode = str(self.config.get("output_mode", "source"))
+        self.job_output_dir = (Path(files[0]).parent if output_mode == "source"
+                               else Path(self.output_dir))
         self.pending_toast = None
         self._hide_toast()
         self._show_progress(action)
         log(f"job start: {action} on {len(files)} file(s)")
         threading.Thread(
             target=self._job_worker,
-            args=(action, list(files), self.job_output_dir),
+            args=(action, list(files), self.job_output_dir,
+                  output_mode == "source"),
             daemon=True, name="lustre-job",
         ).start()
 
     def _job_worker(self, action: str, files: list[Path],
-                    output_dir: Path) -> None:
+                    output_dir: Path, preserve_source_dirs: bool = False) -> None:
         try:
             def emit(pct, stage, detail=""):
                 self.events.put(("progress", float(pct), str(stage), str(detail)))
                 post_message(self.host, WM_APP_JOB, 0, 0)
 
-            results = engine.process(files, action, output_dir, emit)
+            results = engine.process(files, action, output_dir, emit,
+                                     preserve_source_dirs=preserve_source_dirs)
             self.events.put(("done", results))
         except Exception as exc:
             self.events.put(("error", str(exc), traceback.format_exc()))

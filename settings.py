@@ -61,8 +61,13 @@ class App(tk.Tk):
             bg=PANEL,fg=TEXT,selectcolor=TILE,activebackground=PANEL,font=("Segoe UI Semibold",10)).pack(anchor="w")
         self.label(tile,"Select images in Explorer, hold Ctrl + Shift and scroll to choose an action. No copy step needed.",9,MUTED).pack(anchor="w",pady=(8,0))
         self.label(body,"OUTPUT LOCATION",9,ACCENT).pack(anchor="w")
-        self.label(body,"Where processed images are saved.",9,MUTED).pack(anchor="w",pady=(3,10))
+        self.label(body,"Save beside each original, or use one custom destination.",9,MUTED).pack(anchor="w",pady=(3,10))
         tile2=tk.Frame(body,bg=PANEL,padx=14,pady=14); tile2.pack(fill="x",pady=(0,22))
+        self.output_mode=tk.StringVar(value=str(self.cfg.get("output_mode","source")))
+        tk.Radiobutton(tile2,text="Same folder as each selected image",variable=self.output_mode,value="source",
+            bg=PANEL,fg=TEXT,selectcolor=TILE,activebackground=PANEL,font=(self.ui_font,10)).pack(anchor="w")
+        tk.Radiobutton(tile2,text="Custom output folder",variable=self.output_mode,value="custom",
+            bg=PANEL,fg=TEXT,selectcolor=TILE,activebackground=PANEL,font=(self.ui_font,10)).pack(anchor="w",pady=(5,8))
         self.output=tk.StringVar(value=str(self.cfg.get("output_dir","")))
         tk.Entry(tile2,textvariable=self.output,bg=TILE,fg=TEXT,insertbackground=TEXT,relief="flat",
                  font=(self.ui_font,10)).pack(side="left",fill="x",expand=True,ipady=10,padx=(0,10))
@@ -80,7 +85,9 @@ class App(tk.Tk):
     def save(self):
         try:
             folder=Path(self.output.get()).expanduser(); folder.mkdir(parents=True,exist_ok=True)
-            self.cfg["wheel_enabled"]=bool(self.wheel.get()); self.cfg["output_dir"]=str(folder)
+            self.cfg["wheel_enabled"]=bool(self.wheel.get())
+            self.cfg["output_mode"]=self.output_mode.get()
+            self.cfg["output_dir"]=str(folder)
             CONFIG.parent.mkdir(parents=True,exist_ok=True)
             tmp=CONFIG.with_suffix(".tmp"); tmp.write_text(json.dumps(self.cfg,indent=2),encoding="utf-8"); tmp.replace(CONFIG)
             notify(); messagebox.showinfo("Lustre","Settings saved.",parent=self)

@@ -351,7 +351,8 @@ def make_pdf(paths: list[str | Path], outdir: Path, emit) -> Path:
 ACTIONS = ("cutout", "png", "jpg", "webp", "pdf", "ico", "bmp", "tiff")
 
 
-def process(paths: list[str | Path], action: str, outdir: Path, emit) -> list[Path]:
+def process(paths: list[str | Path], action: str, outdir: Path, emit,
+            preserve_source_dirs: bool = False) -> list[Path]:
     """Run one action over the given files.
 
     emit(pct, stage, detail) receives overall progress, a short status line and
@@ -382,10 +383,11 @@ def process(paths: list[str | Path], action: str, outdir: Path, emit) -> list[Pa
                     detail = f"{i + 1}/{n}" + (f" · {detail}" if detail else "")
                 emit(int(100 * (base + (pct / 100.0) / n)), stage, detail)
 
+            target_dir = path.parent if preserve_source_dirs else outdir
             if action == "cutout":
-                results.append(cutout(path, outdir, local))
+                results.append(cutout(path, target_dir, local))
             else:
-                results.append(convert(path, action, outdir, local))
+                results.append(convert(path, action, target_dir, local))
     emit(100, "Done", "")
     print(f"[process] {action} on {len(paths)} file(s) in {time.time() - started:.1f}s",
           flush=True)

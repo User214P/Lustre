@@ -31,7 +31,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 SS = 2  # supersampling factor for every surface
 
-PANEL_W, PANEL_H = 500, 500
+PANEL_W, PANEL_H = 440, 500
 PANEL_RADIUS, PANEL_MARGIN = 26, 20
 PROGRESS_W, PROGRESS_H = 348, 312
 PROGRESS_RADIUS, PROGRESS_MARGIN = 24, 18
@@ -532,15 +532,11 @@ def panel_layout(w: int = PANEL_W, h: int = PANEL_H) -> dict:
 
 def panel_hit(x: float, y: float, w: int = PANEL_W,
               h: int = PANEL_H) -> int | str:
-    """Map a panel-local point to a card index, 'close', or -1."""
-    layout = panel_layout(w, h)
-    cx, cy, cw, ch = layout["close"]
-    if cx <= x <= cx + cw and cy <= y <= cy + ch:
+    """Map a point to a visible row in the vertical action selector."""
+    if x >= w - 58 and y < 76:
         return "close"
-    for i, (rx, ry, rw, rh) in enumerate(layout["cards"]):
-        if rx <= x <= rx + rw and ry <= y <= ry + rh:
-            return i
-    return -1
+    row = int((y - 116) // 66)
+    return row if 0 <= row < 5 else -1
 
 
 # -------------------------------------------------------------------- cards
@@ -720,21 +716,71 @@ def _overlay(w: int, h: int, index: int,
 def render_panel(w: int = PANEL_W, h: int = PANEL_H, count: int = 0,
                  hover: int = -1, focus: float = 1.0,
                  pressed: bool = False) -> Image.Image:
-    """The shortcut panel: a glass sheet with one card per action.
-
-    The sheet is rendered and cached once per file count; hovering composites a
-    cached card overlay, and `focus` cross-fades it in for the hover bloom.
-    """
-    base = _panel_static(w, h, max(0, int(count)))
-    focus = _clamp(float(focus), 0.0, 1.0)
-    if hover < 0 or hover >= len(OPTIONS) or focus <= 0.001:
-        return base.copy()
-    composed = base.copy()
-    sprite, pos = _overlay(w, h, int(hover), bool(pressed))
-    composed.alpha_composite(sprite, pos)
-    if focus >= 0.999:
-        return composed
-    return Image.blend(base, composed, focus)
+    """Vertical, scroll-driven action list inspired by a glowing text carousel."""
+    selected = max(0, min(len(OPTIONS) - 1, int(hover))) if hover >= 0 else 0
+    W, H = w * SS, h * SS
+    img = _chrome(w, h, PANEL_RADIUS, PANEL_MARGIN).copy()
+    draw = ImageDraw.Draw(img)
+    x0 = 48 * SS
+    draw.text((x0, 48 * SS), "LUSTRE", font=_font(10 * SS),
+              fill=(*ACCENT_HI, 255), anchor="lm")
+    draw.text((x0, 72 * SS), "CHOOSE AN ACTION", font=_font(16 * SS),
+              fill=TEXT, anchor="lm")
+    draw.text((W - 44 * SS, 54 * SS), f"{selected + 1:02d} / {len(OPTIONS):02d}",
+              font=_font(8 * SS), fill=TEXT_DIM, anchor="rm")
+    draw.line((42 * SS, 91 * SS, W - 42 * SS, 91 * SS),
+              fill=(255, 255, 255, 30), width=SS)
+    row_h, center_y = 66 * SS, 260 * SS
+    for offset in (-2, -1, 0, 1, 2):
+        index = (selected + offset) % len(OPTIONS)
+        key, label, hint, glyph = OPTIONS[index]
+        y = center_y + offset * row_h
+        active = offset == 0
+        inset = (28 if active else 42 + abs(offset) * 5) * SS
+        left, right = inset, W - inset
+        if active:
+            glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            ImageDraw.Draw(glow).rounded_rectangle(
+                (left, y - 26 * SS, right, y + 26 * SS),
+                radius=17 * SS, fill=(*ACCENT, 44))
+            img.alpha_composite(glow.filter(ImageFilter.GaussianBlur(14 * SS)))
+            draw = ImageDraw.Draw(img)
+            draw.rounded_rectangle((left, y - 26 * SS, right, y + 26 * SS),
+                radius=17 * SS, fill=(90, 76, 146, 112),
+                outline=(190, 174, 255, 115), width=SS)
+            icon_color, text_color = ACCENT_HI, WHITE
+            hint_color = (218, 211, 240, 255)
+        else:
+            dim = max(80, 220 - abs(offset) * 42)
+            icon_color = (*TEXT_DIM, dim)
+            text_color = (*TEXT_SOFT, dim)
+            hint_color = (*TEXT_DIM, max(65, dim - 35))
+        icon_x = left + 27 * SS
+        _glyph(draw, glyph, icon_x, y, 22 * SS, icon_color)
+        text_x = left + 54 * SS
+        title_size = _fit(label, right - text_x - 22 * SS, 13 * SS, 9 * SS)
+        if active:
+            layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            ImageDraw.Draw(layer).text((text_x, y - 7 * SS), label,
+                font=_font(title_size), fill=(255, 255, 255, 170), anchor="lm")
+            img.alpha_composite(layer.filter(ImageFilter.GaussianBlur(4 * SS)))
+            draw = ImageDraw.Draw(img)
+        draw.text((text_x, y - 7 * SS), label, font=_font(title_size),
+                  fill=text_color, anchor="lm")
+        draw.text((text_x, y + 13 * SS), hint, font=_font(8 * SS),
+                  fill=hint_color, anchor="lm")
+        if active:
+            px, py = left - 12 * SS, y
+            draw.polygon([(px - 4 * SS, py - 6 * SS),
+                          (px - 4 * SS, py + 6 * SS),
+                          (px + 6 * SS, py)], fill=ACCENT_HI)
+    draw = ImageDraw.Draw(img)
+    draw.line((42 * SS, 438 * SS, W - 42 * SS, 438 * SS),
+              fill=(255, 255, 255, 28), width=SS)
+    draw.text((W / 2, 456 * SS),
+              f"{count} SELECTED  ·  SCROLL TO MOVE  ·  RELEASE TO RUN",
+              font=_font(7 * SS), fill=TEXT_DIM, anchor="mm")
+    return img.resize((w, h), Image.Resampling.LANCZOS)
 
 
 # ----------------------------------------------------------------- progress

@@ -1,15 +1,15 @@
 # Lustre
 
-A small background app for Windows that turns a copied image (or files dropped on the floating stage) into a cutout, a different format, or a PDF — without opening a browser or showing a watermark.
+A tray-resident Windows image utility. Select files in File Explorer, hold Ctrl + Shift and scroll to open a contextual action list; release the modifiers to run the highlighted action on those selected files.
 
 ## What it does
 
 - **Runs in the background** — lives in the system tray, no window in the taskbar.
 - **Background-first** — runs quietly in the system tray with no permanent floating stage.
-- **Radial action wheel** — select images in Explorer, hold `Ctrl + Shift`, scroll to choose, then release the modifiers to run.
+- **Scroll action selector** — select images in Explorer, hold `Ctrl + Shift`, scroll through a vertical glowing action list, then release the modifiers to run the highlighted action.
 - **Desktop settings** — click the tray icon to open settings for the wheel gesture and output folder.
 - **Fallback access** — right-click the tray icon for file picking, output-folder access, startup controls and exit.
-- **Clipboard capture** — copy files in Explorer, press the shortcut, and Lustre stages them automatically.
+- **Selection-aware** — reads the actual selected Explorer files; no copy-to-clipboard step is needed.
 - **Progress card** — the panel becomes a processing card: operation name, live stage, the percentage the engine actually reports, and a liquid ring that turns mint on success and rose on failure. A toast then tells you where the files went (click it to open the folder).
 - **Tray menu** — open the menu, choose files, show/hide the stage, change the output folder, toggle *Start with Windows*, or quit.
 
@@ -23,7 +23,7 @@ Double-click **`Lustre`** on the Desktop, or:
 pythonw lustre.py
 ```
 
-If `Ctrl + Alt + Space` is already taken, Lustre automatically falls back to `Ctrl + Shift + Space`; the active shortcut is shown in the first-run toast and in the tray tooltip.
+The primary interaction is `Ctrl + Shift + mouse-wheel` while image files are selected in File Explorer. Release Ctrl and Shift to execute the highlighted action.
 
 ### Typeface
 
