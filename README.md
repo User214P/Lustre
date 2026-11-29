@@ -5,9 +5,10 @@ A small background app for Windows that turns a copied image (or files dropped o
 ## What it does
 
 - **Runs in the background** — lives in the system tray, no window in the taskbar.
-- **Global shortcut** — `Ctrl + Alt + Space` opens the selection panel at the cursor. `Ctrl + Alt + Left click` does the same.
-- **Selection panel** — a glass sheet of option cards: `Remove Background`, `PNG`, `JPG`, `WEBP`, `PDF`, `ICO`, `BMP`, `TIFF`. Hover, scroll or use the arrow keys to focus one, then `Enter` or a click to run. `Esc`, the ✕ or a click outside dismisses it.
-- **Stage** — a small draggable pill at the bottom of the screen. Drop images on it, or click it to open the menu.
+- **Background-first** — runs quietly in the system tray with no permanent floating stage.
+- **Radial action wheel** — select images in Explorer, hold `Ctrl + Shift`, scroll to choose, then release the modifiers to run.
+- **Desktop settings** — click the tray icon to open settings for the wheel gesture and output folder.
+- **Fallback access** — right-click the tray icon for file picking, output-folder access, startup controls and exit.
 - **Clipboard capture** — copy files in Explorer, press the shortcut, and Lustre stages them automatically.
 - **Progress card** — the panel becomes a processing card: operation name, live stage, the percentage the engine actually reports, and a liquid ring that turns mint on success and rose on failure. A toast then tells you where the files went (click it to open the folder).
 - **Tray menu** — open the menu, choose files, show/hide the stage, change the output folder, toggle *Start with Windows*, or quit.
@@ -77,7 +78,8 @@ Results go to **`Pictures\Lustre`** by default. Change it from the tray menu: *C
 
 ## Files
 
-- `lustre.py` — tray app, global hotkey, Win32 layered windows, panel and progress state machine.
+- `lustre.py` — tray app, global mouse hook, radial wheel and progress state machine.
+- `settings.py` — dedicated desktop settings window.
 - `engine.py` — image loading, cutout, conversion, PDF, and progress reporting.
 - `render.py` — Liquid Glass surfaces with Pillow: selection panel, progress card, stage pill, toast, tray icon.
 - `ai/remove.js` — Node worker for the segmentation models.

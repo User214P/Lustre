@@ -19,6 +19,7 @@ import ctypes
 import json
 import os
 import queue
+import subprocess
 import sys
 import threading
 import time
@@ -357,6 +358,8 @@ WM_APP_CLICK_TRIGGER = WM_APP + 4
 WM_APP_OUTSIDE_CLICK = WM_APP + 5
 WM_APP_SHOW = WM_APP + 6
 WM_APP_WHEEL = WM_APP + 7
+WM_APP_WHEEL_START = WM_APP + 8
+WM_APP_SETTINGS = WM_APP + 9
 
 WS_POPUP = 0x80000000
 WS_EX_LAYERED = 0x00080000
@@ -417,6 +420,7 @@ MENU_AUTOSTART = 1006
 MENU_HELP = 1007
 MENU_QUIT = 1008
 MENU_CLEAR = 1009
+MENU_SETTINGS = 1010
 WH_MOUSE_LL = 14
 HC_ACTION = 0
 
@@ -697,7 +701,7 @@ class LustreApp:
         self.output_dir = out
 
         self.staged: list[Path] = []
-        self.stage_visible = bool(self.config.get("stage_visible", True))
+        self.stage_visible = bool(self.config.get("stage_visible", False))
         self.stage_x = int(self.config.get("stage_x") or 0)
         self.stage_y = int(self.config.get("stage_y") or 0)
         self.stage_hover = False
@@ -758,13 +762,17 @@ class LustreApp:
                                   and not demo and demo_job is None)
         self.first_run_at = time.time() + 1.4
         self.hotkey_notice = False
+        self.wheel_enabled = bool(self.config.get("wheel_enabled", True))
+        self.wheel_gesture_active = False
+        self.wheel_anchor = (0, 0)
         self.demo_until = 0.0
 
     # ------------------------------------------------------------- config
 
     def _load_config(self) -> dict:
         defaults = {
-            "stage_visible": True,
+            "stage_visible": False,
+            "wheel_enabled": True,
             "stage_x": None,
             "stage_y": None,
             "output_dir": str(engine.default_output_dir()),
@@ -782,6 +790,7 @@ class LustreApp:
 
     def save_config(self) -> None:
         self.config["stage_visible"] = bool(self.stage_visible)
+        self.config["wheel_enabled"] = bool(self.wheel_enabled)
         self.config["stage_x"] = int(self.stage_x)
         self.config["stage_y"] = int(self.stage_y)
         self.config["output_dir"] = str(self.output_dir)
@@ -982,8 +991,14 @@ class LustreApp:
             if msg == WM_APP_OUTSIDE_CLICK:
                 self._outside_click()
                 return 0
+            if msg == WM_APP_WHEEL_START:
+                self._begin_wheel_gesture(int(wparam))
+                return 0
             if msg == WM_APP_WHEEL:
                 self._panel_wheel(int(wparam))
+                return 0
+            if msg == WM_APP_SETTINGS:
+                self._reload_settings()
                 return 0
             if msg == WM_APP_SHOW:
                 self._show_from_second_instance()
@@ -1069,13 +1084,24 @@ class LustreApp:
                     if self.swallow_next_up:
                         self.swallow_next_up = False
                         return 1
-                elif message == WM_MOUSEWHEEL and self.panel_open:
+                elif message == WM_MOUSEWHEEL:
                     delta = (int(info.mouseData) >> 16) & 0xFFFF
                     if delta & 0x8000:
                         delta -= 0x10000
-                    post_message(self.host, WM_APP_WHEEL,
-                                 1 if delta > 0 else -1, 0)
-                    return 1
+                    direction = 1 if delta > 0 else -1
+                    ctrl = bool(get_async_key(VK_CONTROL) & 0x8000)
+                    shift = bool(get_async_key(VK_SHIFT) & 0x8000)
+                    if self.wheel_gesture_active:
+                        post_message(self.host, WM_APP_WHEEL, direction, 0)
+                        return 1
+                    if self.wheel_enabled and ctrl and shift:
+                        self.wheel_gesture_active = True
+                        self.wheel_anchor = (int(info.pt.x), int(info.pt.y))
+                        post_message(self.host, WM_APP_WHEEL_START, direction, 0)
+                        return 1
+                    if self.panel_open:
+                        post_message(self.host, WM_APP_WHEEL, direction, 0)
+                        return 1
         except Exception:
             log("mouse hook failed:\n" + traceback.format_exc())
         return call_next_hook(self.mouse_hook, ncode, wparam, lparam)
@@ -1087,6 +1113,12 @@ class LustreApp:
             if self.demo_until and now >= self.demo_until:
                 self._quit()
                 return
+            if self.wheel_gesture_active:
+                ctrl = bool(get_async_key(VK_CONTROL) & 0x8000)
+                shift = bool(get_async_key(VK_SHIFT) & 0x8000)
+                if not (ctrl and shift) and self.panel_open:
+                    self.wheel_gesture_active = False
+                    self._select_panel()
             if self.panel_open:
                 if self.panel_dir > 0:
                     self.panel_alpha = min(255, self.panel_alpha + 46)
@@ -1180,9 +1212,7 @@ class LustreApp:
         self._close_panel()
 
     def _show_from_second_instance(self) -> None:
-        if not self.stage_visible:
-            self._show_stage(True)
-        self._open_panel()
+        self._launch_settings()
 
     # --------------------------------------------------------------- panel
 
@@ -1289,6 +1319,27 @@ class LustreApp:
         if hit == "close":
             return True, -1
         return False, int(hit) if isinstance(hit, int) else -1
+
+    def _begin_wheel_gesture(self, direction: int) -> None:
+        files = [p for p in read_clipboard_files() if is_image(p)]
+        if not self.wheel_gesture_active or self.job_busy or not files:
+            self.wheel_gesture_active = False
+            return
+        if not self._set_staged(files, quiet=True):
+            self.wheel_gesture_active = False
+            return
+        self._open_panel(*self.wheel_anchor, use_clipboard=False)
+        self._panel_wheel(direction)
+
+    def _reload_settings(self) -> None:
+        self.config = self._load_config()
+        self.wheel_enabled = bool(self.config.get("wheel_enabled", True))
+        folder = Path(str(self.config.get("output_dir") or engine.default_output_dir()))
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            self.output_dir = folder
+        except OSError:
+            log("settings output folder unavailable")
 
     def _panel_wheel(self, direction: int) -> None:
         if not self.panel_open:
@@ -1536,7 +1587,8 @@ class LustreApp:
 
     def _tray_menu(self) -> None:
         items = [
-            (MENU_OPEN, f"Open Lustre\t{self.hotkey_label}", 0),
+            (MENU_SETTINGS, "Settings…", 0),
+            (MENU_OPEN, f"Open action wheel\t{self.hotkey_label}", 0),
             (MENU_CHOOSE, "Choose images…", 0),
             None,
             (MENU_STAGE, "Hide stage" if self.stage_visible else "Show stage", 0),
@@ -1570,7 +1622,9 @@ class LustreApp:
             self._menu_command(command, from_stage=True)
 
     def _menu_command(self, command: int, from_stage: bool) -> None:
-        if command == MENU_OPEN:
+        if command == MENU_SETTINGS:
+            self._launch_settings()
+        elif command == MENU_OPEN:
             self._open_panel()
         elif command == MENU_CHOOSE:
             self._choose_files(open_menu=True)
@@ -1599,6 +1653,15 @@ class LustreApp:
             return
         if self._set_staged(files) and open_menu:
             self._open_panel(*cursor_pos(), use_clipboard=False)
+
+    def _launch_settings(self) -> None:
+        script = ROOT / "settings.py"
+        try:
+            subprocess.Popen([pythonw_path().as_posix(), str(script)], cwd=str(ROOT),
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                             close_fds=True)
+        except OSError as exc:
+            self._show_toast("Couldn’t open settings", str(exc), "error")
 
     def _change_output(self) -> None:
         folder = pick_folder(self.host)
@@ -1685,7 +1748,7 @@ class LustreApp:
     def _on_tray(self, event: int) -> None:
         event &= 0xFFFF
         if event in (WM_LBUTTONUP, WM_LBUTTONDBLCLK):
-            self._toggle_panel()
+            self._launch_settings()
         elif event == WM_RBUTTONUP:
             self._tray_menu()
 

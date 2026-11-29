@@ -31,7 +31,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 SS = 2  # supersampling factor for every surface
 
-PANEL_W, PANEL_H = 468, 468
+PANEL_W, PANEL_H = 500, 500
 PANEL_RADIUS, PANEL_MARGIN = 26, 20
 PROGRESS_W, PROGRESS_H = 348, 312
 PROGRESS_RADIUS, PROGRESS_MARGIN = 24, 18
@@ -997,3 +997,65 @@ def make_tray_icon(path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     img.save(path, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64),
                           (128, 128), (256, 256)])
+
+
+# Radial wheel renderer replaces the former card-sheet menu.
+def panel_hit(x: float, y: float, w: int = PANEL_W, h: int = PANEL_H) -> int | str:
+    cx, cy = w / 2, h / 2
+    dx, dy = x - cx, y - cy
+    radius = math.hypot(dx, dy)
+    if radius < 78:
+        return "close"
+    if radius > min(w, h) * 0.47:
+        return -1
+    angle = (math.degrees(math.atan2(dy, dx)) + 90) % 360
+    return int(angle // 45) % len(OPTIONS)
+
+
+def render_panel(w: int = PANEL_W, h: int = PANEL_H, count: int = 0,
+                 hover: int = -1, focus: float = 1.0,
+                 pressed: bool = False) -> Image.Image:
+    scale = SS
+    W, H = w * scale, h * scale
+    cx, cy = W // 2, H // 2
+    outer, inner = int(min(W, H) * .465), 82 * scale
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    halo = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ImageDraw.Draw(halo).ellipse((cx-outer-12*scale, cy-outer-12*scale,
+                                  cx+outer+12*scale, cy+outer+12*scale),
+                                 fill=(110, 91, 196, 32))
+    img.alpha_composite(halo.filter(ImageFilter.GaussianBlur(18*scale)))
+    draw = ImageDraw.Draw(img)
+    draw.ellipse((cx-outer, cy-outer, cx+outer, cy+outer),
+                 fill=(19, 19, 31, 247), outline=(181, 170, 226, 105), width=2*scale)
+    r0, r1 = inner + 3*scale, outer - 8*scale
+    for i, (key, label, hint, glyph) in enumerate(OPTIONS):
+        angle = -90 + i*45
+        start, end = angle-22.5, angle+22.5
+        color = (103, 84, 192, 250) if i == hover else (43, 42, 61, 238)
+        draw.pieslice((cx-r1, cy-r1, cx+r1, cy+r1), start=start, end=end, fill=color)
+        a = math.radians(start)
+        draw.line((cx+math.cos(a)*r0, cy+math.sin(a)*r0,
+                   cx+math.cos(a)*r1, cy+math.sin(a)*r1),
+                  fill=(7, 8, 16, 245), width=3*scale)
+        mid = math.radians(angle)
+        tx, ty = cx+math.cos(mid)*(r0+r1)/2, cy+math.sin(mid)*(r0+r1)/2
+        title = "REMOVE BG" if key == "cutout" else label.upper()
+        draw.text((tx, ty-7*scale), title,
+                  font=_font((11 if len(title)>7 else 16)*scale),
+                  fill=(250, 248, 255, 255), anchor="mm")
+        draw.text((tx, ty+12*scale), hint,
+                  font=_font(8*scale), fill=(188, 184, 208, 255), anchor="mm")
+    draw.ellipse((cx-inner, cy-inner, cx+inner, cy+inner),
+                 fill=(30, 17, 31, 255), outline=(218, 119, 160, 220), width=2*scale)
+    draw.text((cx, cy-10*scale), "LUSTRE", font=_font(15*scale),
+              fill=(249, 243, 252, 255), anchor="mm")
+    draw.text((cx, cy+12*scale), "RELEASE TO RUN", font=_font(8*scale),
+              fill=(235, 162, 188, 255), anchor="mm")
+    if count:
+        draw.text((cx, cy+30*scale), f"{count} IMAGE{'S' if count != 1 else ''}",
+                  font=_font(7*scale), fill=(174, 167, 191, 255), anchor="mm")
+    draw.ellipse((cx-outer+2*scale, cy-outer+2*scale,
+                  cx+outer-2*scale, cy+outer-2*scale),
+                 outline=(190, 181, 231, 105), width=scale)
+    return img.resize((w, h), Image.Resampling.LANCZOS)
