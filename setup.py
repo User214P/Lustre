@@ -74,10 +74,18 @@ def ensure_node() -> str:
     return node
 
 
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def ensure_model() -> None:
     AI.mkdir(parents=True, exist_ok=True)
     if MODEL.is_file():
-        digest = hashlib.sha256(MODEL.read_bytes()).hexdigest()
+        digest = sha256_file(MODEL)
         if digest == MODEL_SHA256:
             log("IS-Net model already installed and SHA-256 verified.")
             return
@@ -88,7 +96,7 @@ def ensure_model() -> None:
     try:
         with urllib.request.urlopen(request, timeout=60) as response, temporary.open("wb") as output:
             shutil.copyfileobj(response, output)
-        digest = hashlib.sha256(temporary.read_bytes()).hexdigest()
+        digest = sha256_file(temporary)
         if digest != MODEL_SHA256:
             raise RuntimeError("Model SHA-256 verification failed. The downloaded file was rejected.")
         temporary.replace(MODEL)
@@ -104,6 +112,13 @@ def main() -> int:
     if sys.version_info < (3, 10):
         raise RuntimeError("Python 3.10 or newer is required. Install Python 3.11+ and rerun setup.bat.")
     log(f"Python verified: {sys.version.split()[0]}")
+    venv_python = ROOT / ".venv" / "Scripts" / "python.exe"
+    if Path(sys.prefix).resolve() != (ROOT / ".venv").resolve():
+        if not venv_python.is_file():
+            log("Creating an isolated Python environment in .venv...")
+            run([sys.executable, "-m", "venv", str(ROOT / ".venv")])
+        log("Restarting setup inside the isolated environment...")
+        os.execv(str(venv_python), [str(venv_python), str(Path(__file__).resolve())])
     log("Installing Python packages (including PyQt6 and Qt WebEngine)...")
     run([sys.executable, "-m", "pip", "install", "--upgrade", "pip"])
     run([sys.executable, "-m", "pip", "install", "-r", str(ROOT / "requirements.txt")])
@@ -116,14 +131,25 @@ def main() -> int:
     if not npm:
         raise RuntimeError("npm was not found beside Node.js. Reopen PowerShell/Windows Terminal and rerun setup.bat.")
     log("Installing AI worker dependencies with npm ci...")
-    run([npm, "ci"], cwd=AI)
+    if npm.lower().endswith((".cmd", ".bat")):
+        run(["cmd.exe", "/d", "/s", "/c", '"' + npm + '" ci'], cwd=AI)
+    else:
+        run([npm, "ci"], cwd=AI)
     log("Running final installation checks...")
     run([sys.executable, "-c",
          "import PyQt6, PyQt6.QtWebEngineWidgets, PIL, cv2, numpy; "
          "import engine; problems=engine.ai_diagnostics(); "
          "print('AI READY' if not problems else '\\n'.join(problems)); "
          "raise SystemExit(bool(problems))"])
-    log("Setup complete. Launching Lustre...")
+    log("Setup complete. Starting the background tray host...")
+    pythonw = Path(sys.executable).with_name("pythonw.exe")
+    launcher = pythonw if pythonw.is_file() else Path(sys.executable)
+    subprocess.Popen(
+        [str(launcher), str(ROOT / "lustre.py")],
+        cwd=ROOT,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    log("Opening the PyQt6 workspace...")
     run([sys.executable, str(ROOT / "qt_app.py")])
     return 0
 
