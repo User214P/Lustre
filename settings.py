@@ -33,7 +33,9 @@ def notify():
     except Exception: pass
 class App(tk.Tk):
     def __init__(self):
-        super().__init__(); self.cfg=read_config()\n        self.ui_font=load_brand_font()
+        super().__init__()
+        self.cfg = read_config()
+        self.ui_font = load_brand_font()
         self.title("Lustre Settings"); self.geometry("860x590"); self.minsize(760,520); self.configure(bg=BG)
         self._build()
     def label(self,parent,text,size=10,color=TEXT):
