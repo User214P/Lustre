@@ -1720,7 +1720,7 @@ class LustreApp:
             self._open_panel(*cursor_pos(), use_clipboard=False)
 
     def _launch_settings(self) -> None:
-        script = ROOT / "settings.py"
+        script = ROOT / "qt_app.py"
         try:
             subprocess.Popen([pythonw_path().as_posix(), str(script)], cwd=str(ROOT),
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
