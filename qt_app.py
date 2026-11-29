@@ -103,8 +103,16 @@ class Bridge(QObject):
             result.append({"path": value, "name": path.name, "size": size})
         return result
 
+    @pyqtSlot("QVariantList")
+    def addDroppedFiles(self, paths) -> None:
+        valid = [str(Path(p)) for p in paths if Path(str(p)).is_file()]
+        self.files = list(dict.fromkeys(self.files + valid))
+        self.filesChanged.emit(self.filePayload())
+
     @pyqtSlot(str)
     def runAction(self, action: str) -> None:
+        if action.startswith("convert:"):
+            action = action.split(":", 1)[1].lower()
         if self.job and self.job.isRunning():
             return
         if not self.files:
