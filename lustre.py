@@ -730,6 +730,9 @@ class LustreApp:
         self.com_initialized = False
 
         self.config = self._load_config()
+        if not self.config.get("tray_first_mode"):
+            self.config["stage_visible"] = False
+            self.config["tray_first_mode"] = True
         out = Path(str(self.config.get("output_dir") or engine.default_output_dir()))
         try:
             out.mkdir(parents=True, exist_ok=True)
@@ -795,8 +798,7 @@ class LustreApp:
         self.job_action = ""
         self.job_files: list[Path] = []
         self.job_output_dir = self.output_dir
-        self.first_run_pending = (bool(self.config.get("first_run", True))
-                                  and not demo and demo_job is None)
+        self.first_run_pending = False
         self.first_run_at = time.time() + 1.4
         self.hotkey_notice = False
         self.wheel_enabled = bool(self.config.get("wheel_enabled", True))
@@ -827,6 +829,7 @@ class LustreApp:
 
     def save_config(self) -> None:
         self.config["stage_visible"] = bool(self.stage_visible)
+        self.config["tray_first_mode"] = True
         self.config["wheel_enabled"] = bool(self.wheel_enabled)
         self.config["stage_x"] = int(self.stage_x)
         self.config["stage_y"] = int(self.stage_y)
