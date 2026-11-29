@@ -159,10 +159,11 @@ class Bridge(QObject):
 
 
 class WorkspaceView(QWebEngineView):
+    filesDropped = pyqtSignal(list)
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setAcceptDrops(True)
-        self.filesDropped = pyqtSignal(list)
 
     def dragEnterEvent(self, event):
         if event.mimeData().hasUrls():
