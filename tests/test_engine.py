@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from PIL import Image
@@ -75,6 +76,34 @@ class EngineTests(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             engine.process([self.root / "missing.png"], "png",
                            self.root / "out", lambda *_: None)
+
+    def test_general_model_is_preferred_over_human_model(self) -> None:
+        general = self.root / "isnet-general-use.onnx"
+        human = self.root / "u2net_human_seg.onnx"
+        general.touch()
+        human.touch()
+        with mock.patch.object(engine, "ISNET", general), \\
+             unittest.mock.patch.object(engine, "HUMAN", human), \\
+             unittest.mock.patch.object(engine, "U2NET", self.root / "missing.onnx"):
+            self.assertEqual(engine.ai_model(), general)
+
+    def test_ai_failure_is_not_silently_replaced_by_grabcut(self) -> None:
+        source = self.make_image()
+        with unittest.mock.patch.object(engine, "ai_available", return_value=True), \\
+             unittest.mock.patch.object(engine, "ai_cutout", side_effect=RuntimeError("model failed")), \\
+             unittest.mock.patch.object(engine, "grabcut_cutout") as grabcut:
+            with self.assertRaisesRegex(RuntimeError, "model failed"):
+                engine.cutout(source, self.root / "out", lambda *_: None)
+            grabcut.assert_not_called()
+
+    def test_missing_ai_model_explains_setup_instead_of_using_grabcut(self) -> None:
+        source = self.make_image()
+        with unittest.mock.patch.object(engine, "ai_available", return_value=False), \\
+             unittest.mock.patch.dict("os.environ", {"LUSTRE_ALLOW_GRABCUT": ""}), \\
+             unittest.mock.patch.object(engine, "grabcut_cutout") as grabcut:
+            with self.assertRaisesRegex(RuntimeError, "setup-model.ps1"):
+                engine.cutout(source, self.root / "out", lambda *_: None)
+            grabcut.assert_not_called()
 
 
 if __name__ == "__main__":

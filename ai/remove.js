@@ -40,7 +40,12 @@ async function removeBackground(inputPath, outputPath, modelPath) {
   const sess = loaded.session;
   const { size: SIZE, mean: MEAN, std: STD } = loaded.config;
 
+  // Composite transparent source pixels onto a neutral background before
+  // inference. Hidden RGB values in fully-transparent pixels are arbitrary and
+  // can otherwise confuse the segmentation model. The original alpha is
+  // retained in the final output below.
   const { data } = await sharp(inputPath)
+    .flatten({ background: { r: 255, g: 255, b: 255 } })
     .resize(SIZE, SIZE, { fit: "fill" })
     .removeAlpha()
     .raw()

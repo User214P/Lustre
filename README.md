@@ -37,27 +37,30 @@ Python 3.10+ with these packages:
 pip install -r requirements.txt
 ```
 
-The AI background remover is optional and requires Node.js 18+.
+The AI background remover requires Node.js 18+ and a local ONNX model. It runs locally; selected images are not uploaded.
 
-```bat
-cd ai
-npm ci
-npm test
+Install the general-purpose model (about 180 MB) with PowerShell:
+
+```powershell
+.\\ai\\setup-model.ps1
+npm ci --prefix ai
 ```
+
+Then run the app normally. The model is downloaded from the upstream rembg release and SHA-256 verified before it is installed.
 
 Python packages: `pillow`, `numpy`, `opencv-python`, `pillow-heif` (HEIC/HEIF/AVIF input).
 
 ### Models
 
-ONNX model files are intentionally **not committed** to this repository because they are large binary assets. Obtain the model files from their respective upstream model projects and place them directly in `ai/`:
+ONNX model files are intentionally **not committed** because they are large binary assets.
 
 | Filename | Purpose |
 | --- | --- |
-| `u2net_human_seg.onnx` | Preferred first pass for portraits |
-| `isnet-general-use.onnx` | General-purpose retry when the portrait mask is clearly empty or full |
-| `u2net.onnx` | Fallback model when the other models are unavailable |
+| `isnet-general-use.onnx` | Default general-purpose model for people, products, pets and common objects |
+| `u2net.onnx` | General-purpose alternative |
+| `u2net_human_seg.onnx` | Human/portrait-specific model; selected only when general models are absent |
 
-The worker loads the selected model on demand. If Node.js, the npm dependencies, or all model files are unavailable, Lustre remains usable and uses OpenCV GrabCut for background removal instead.
+Lustre now prefers IS-Net general-use, then U²-Net, and only then the human-specific model. A failed AI inference is reported instead of silently producing a lower-quality GrabCut result. The basic GrabCut fallback is available only when explicitly opted into with `LUSTRE_ALLOW_GRABCUT=1`.
 
 ### Diagnostics
 

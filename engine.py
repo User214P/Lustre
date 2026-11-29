@@ -8,6 +8,7 @@ Node worker runs a U²-Net / IS-Net segmentation model for clean cutouts.
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import tempfile
@@ -139,10 +140,12 @@ def ai_available() -> bool:
 
 
 def ai_model() -> Path | None:
-    # The human model gives noticeably cleaner edges on portraits, which are
-    # the most common background-removal input. Other images are caught by the
-    # coverage check in ai_cutout and retried with the general model.
-    for model in (HUMAN, ISNET, U2NET):
+    """Prefer a general-purpose segmentation model for mixed image types.
+
+    Human-only segmentation is deliberately last: it can miss products,
+    pets, illustrations and other non-human subjects.
+    """
+    for model in (ISNET, U2NET, HUMAN):
         if model.is_file():
             return model
     return None
@@ -250,18 +253,25 @@ def grabcut_cutout(src: str | Path, dest: Path, emit) -> None:
 
 
 def cutout(src: str | Path, outdir: Path, emit) -> Path:
+    """Create an AI cutout; never silently replace a failed AI result with GrabCut."""
     src = Path(src)
     dest = unique_path(outdir, f"{src.stem}-cutout", ".png")
     emit(10, "Reading image", src.name)
     try:
         if ai_available():
-            try:
-                ai_cutout(src, dest, emit)
-            except Exception as exc:
-                print(f"[cutout] AI failed ({exc}); using GrabCut", flush=True)
-                grabcut_cutout(src, dest, emit)
-        else:
+            # A broken model/runtime must be reported, not hidden behind a
+            # visibly weaker GrabCut result.
+            ai_cutout(src, dest, emit)
+        elif os.environ.get("LUSTRE_ALLOW_GRABCUT", "").strip() == "1":
+            emit(22, "Basic fallback", "AI model unavailable · GrabCut")
+            print("[cutout] Using explicitly enabled basic GrabCut fallback", flush=True)
             grabcut_cutout(src, dest, emit)
+        else:
+            raise RuntimeError(
+                "The AI background remover is not ready. Run "
+                "ai\\setup-model.ps1, then run 'npm ci' inside the ai folder. "
+                "For the basic non-AI fallback only, set LUSTRE_ALLOW_GRABCUT=1."
+            )
     except Exception:
         dest.unlink(missing_ok=True)
         raise
