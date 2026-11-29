@@ -8,6 +8,17 @@ ROOT=Path(__file__).resolve().parent
 CONFIG=Path(os.environ.get("APPDATA") or ROOT)/"Lustre"/"config.json"
 WM_APP_SETTINGS=0x8000+9
 BG="#11121b"; PANEL="#1b1b29"; TILE="#252438"; TEXT="#f4f2fb"; MUTED="#a5a1bb"; ACCENT="#a995ff"
+FONT="Segoe UI Semibold"
+def load_brand_font():
+    candidates=list((ROOT/"assets"/"fonts").glob("*")) if (ROOT/"assets"/"fonts").is_dir() else []
+    for path in candidates:
+        if path.suffix.lower() in (".ttf",".otf") and "merta" in path.name.lower():
+            try:
+                ctypes.windll.gdi32.AddFontResourceExW(str(path), 0x10, None)
+                return "Merta Sans"
+            except Exception:
+                break
+    return FONT
 def read_config():
     data={"wheel_enabled":True,"output_dir":str(Path.home()/"Pictures"/"Lustre")}
     try:
@@ -22,15 +33,15 @@ def notify():
     except Exception: pass
 class App(tk.Tk):
     def __init__(self):
-        super().__init__(); self.cfg=read_config()
+        super().__init__(); self.cfg=read_config()\n        self.ui_font=load_brand_font()
         self.title("Lustre Settings"); self.geometry("860x590"); self.minsize(760,520); self.configure(bg=BG)
         self._build()
     def label(self,parent,text,size=10,color=TEXT):
-        return tk.Label(parent,text=text,bg=parent.cget("bg"),fg=color,font=("Segoe UI Semibold",size))
+        return tk.Label(parent,text=text,bg=parent.cget("bg"),fg=color,font=(self.ui_font,size))
     def button(self,parent,text,command,primary=False):
         return tk.Button(parent,text=text,command=command,relief="flat",bd=0,
             bg=ACCENT if primary else TILE,fg="#171522" if primary else TEXT,
-            activebackground="#b9aaff",padx=16,pady=9,font=("Segoe UI Semibold",10),cursor="hand2")
+            activebackground="#b9aaff",padx=16,pady=9,font=(self.ui_font,10),cursor="hand2")
     def _build(self):
         shell=tk.Frame(self,bg=BG); shell.pack(fill="both",expand=True,padx=24,pady=22)
         side=tk.Frame(shell,bg=PANEL,width=205); side.pack(side="left",fill="y"); side.pack_propagate(False)
@@ -38,7 +49,7 @@ class App(tk.Tk):
         self.label(side,"DESKTOP COMPANION",8,MUTED).pack(anchor="w",padx=22,pady=(0,30))
         for name in ("General","Appearance","Shortcuts","About"):
             tk.Label(side,text=name,bg=TILE if name=="General" else PANEL,fg=TEXT if name=="General" else MUTED,
-                     anchor="w",padx=18,pady=12,font=("Segoe UI Semibold",10)).pack(fill="x",padx=10,pady=2)
+                     anchor="w",padx=18,pady=12,font=(self.ui_font,10)).pack(fill="x",padx=10,pady=2)
         body=tk.Frame(shell,bg=BG); body.pack(side="left",fill="both",expand=True,padx=(28,0))
         self.label(body,"Settings",24).pack(anchor="w",pady=(8,3))
         self.label(body,"A quieter, faster way to work with images.",10,MUTED).pack(anchor="w",pady=(0,25))
@@ -54,7 +65,7 @@ class App(tk.Tk):
         tile2=tk.Frame(body,bg=PANEL,padx=14,pady=14); tile2.pack(fill="x",pady=(0,22))
         self.output=tk.StringVar(value=str(self.cfg.get("output_dir","")))
         tk.Entry(tile2,textvariable=self.output,bg=TILE,fg=TEXT,insertbackground=TEXT,relief="flat",
-                 font=("Segoe UI",10)).pack(side="left",fill="x",expand=True,ipady=10,padx=(0,10))
+                 font=(self.ui_font,10)).pack(side="left",fill="x",expand=True,ipady=10,padx=(0,10))
         self.button(tile2,"Browse",self.browse).pack(side="right")
         self.label(body,"GESTURE",9,ACCENT).pack(anchor="w")
         tile3=tk.Frame(body,bg=PANEL,padx=16,pady=16); tile3.pack(fill="x",pady=(10,0))
