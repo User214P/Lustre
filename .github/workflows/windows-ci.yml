@@ -1,0 +1,33 @@
+name: Windows CI
+
+on:
+  push:
+    branches: [main, "redesign/**"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install Python dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Install AI worker dependencies
+        run: npm ci
+        working-directory: ai
+      - name: Compile Python modules
+        run: python -m compileall -q .
+      - name: Run Python regression tests
+        run: python -m unittest discover -s tests -v
+      - name: Check AI worker syntax
+        run: npm test
+        working-directory: ai
+      - name: Verify Qt WebEngine imports
+        run: python -c "from PyQt6.QtWebEngineWidgets import QWebEngineView; from PyQt6.QtWebChannel import QWebChannel; print('Qt WebEngine ready')"
