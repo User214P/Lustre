@@ -106,7 +106,7 @@ def ensure_model() -> None:
 
 
 def main() -> int:
-    LOG.write_text("Lustre setup started\n", encoding="utf-8")
+    with LOG.open("a", encoding="utf-8") as stream:\n        stream.write("\nLustre setup started\n")
     if sys.platform != "win32":
         raise RuntimeError("The current Lustre desktop host is Windows-only.")
     if sys.version_info < (3, 10):
