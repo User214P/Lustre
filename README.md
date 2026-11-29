@@ -4,7 +4,7 @@ A tray-resident Windows image utility. Select files in File Explorer, hold Ctrl 
 
 ## Visual direction
 
-Lustre uses a dark graphite-glass interface with cool blue highlights, mint success states, soft borders and Merta Sans Semi Bold typography. The compact cursor selector remains the primary interaction; the settings workspace is the larger control surface. The interface is designed to stay legible at desktop scale without relying on excessive glow or constant motion.
+Lustre uses a dark graphite-glass interface with cool blue highlights, mint success states, soft borders and Merta Sans Semi Bold typography. The compact cursor selector remains the primary interaction; the PyQt6 + Qt WebEngine workspace is the larger control surface. The interface is designed to stay legible at desktop scale without relying on excessive glow or constant motion.
 
 ## Current scope
 
@@ -37,26 +37,18 @@ The primary interaction is `Ctrl + Shift + mouse-wheel` while image files are se
 
 The interface is designed in **Merta Sans Semi Bold** and uses that single weight, with size and opacity carrying the hierarchy. Drop the font file in `assets/fonts/` (any file with `merta` in its name is picked up, Semi Bold preferred) or point the `LUSTRE_FONT` environment variable at it. Without it Lustre falls back to Segoe UI Semibold, so it stays sharp either way.
 
-### First-time setup
+### First-time setup (Windows · one command)
 
-Python 3.10+ with these packages:
+1. Install **Python 3.10+** (Python 3.11 recommended). On Windows, enable the Python Launcher.
+2. Double-click **`setup.bat`**.
+3. The installer creates an isolated `.venv`, installs Python packages (including PyQt6 and Qt WebEngine), installs Node.js LTS 20.9+ through `winget` when needed, downloads and SHA-256 verifies the IS-Net model, runs `npm ci`, and checks the complete AI runtime.
+4. Lustre starts its tray companion and opens the new desktop workspace.
 
-```bat
-pip install -r requirements.txt
-```
+The model download is approximately 180 MB. The first setup needs an internet connection. Later launches use the installed local files. If Node.js is missing and `winget` is unavailable, setup prints the official Node.js download page and a precise next step.
 
-The AI background remover requires Node.js 18+ and a local ONNX model. It runs locally; selected images are not uploaded.
+Setup output is saved to `setup.log`. To launch after installation, run `.venv\Scripts\pythonw.exe lustre.py` for the tray companion or `.venv\Scripts\python.exe qt_app.py` for the workspace.
 
-Install the general-purpose model (about 180 MB) with PowerShell:
-
-```powershell
-.\\ai\\setup-model.ps1
-npm ci --prefix ai
-```
-
-Then run the app normally. The model is downloaded from the upstream rembg release and SHA-256 verified before it is installed.
-
-Python packages: `pillow`, `numpy`, `opencv-python`, `pillow-heif` (HEIC/HEIF/AVIF input).
+The main workspace is built with **PyQt6 + Qt WebEngine** (an embedded Chromium engine; it is not the Microsoft Edge browser). The tray selector remains a native Windows layered surface so its cursor positioning and shortcut behavior stay lightweight.
 
 ### Models
 
