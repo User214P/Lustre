@@ -753,6 +753,7 @@ class LustreApp:
         self.job_busy = False
         self.job_action = ""
         self.job_files: list[Path] = []
+        self.job_output_dir = self.output_dir
         self.first_run_pending = (bool(self.config.get("first_run", True))
                                   and not demo and demo_job is None)
         self.first_run_at = time.time() + 1.4
@@ -1864,20 +1865,25 @@ class LustreApp:
         self.job_busy = True
         self.job_action = action
         self.job_files = list(files)
+        self.job_output_dir = Path(self.output_dir)
         self.pending_toast = None
         self._hide_toast()
         self._show_progress(action)
         log(f"job start: {action} on {len(files)} file(s)")
-        threading.Thread(target=self._job_worker, args=(action, list(files)),
-                         daemon=True, name="lustre-job").start()
+        threading.Thread(
+            target=self._job_worker,
+            args=(action, list(files), self.job_output_dir),
+            daemon=True, name="lustre-job",
+        ).start()
 
-    def _job_worker(self, action: str, files: list[Path]) -> None:
+    def _job_worker(self, action: str, files: list[Path],
+                    output_dir: Path) -> None:
         try:
             def emit(pct, stage, detail=""):
                 self.events.put(("progress", float(pct), str(stage), str(detail)))
                 post_message(self.host, WM_APP_JOB, 0, 0)
 
-            results = engine.process(files, action, self.output_dir, emit)
+            results = engine.process(files, action, output_dir, emit)
             self.events.put(("done", results))
         except Exception as exc:
             self.events.put(("error", str(exc), traceback.format_exc()))
@@ -1889,12 +1895,12 @@ class LustreApp:
         results = list(results or [])
         self.progress_state = "done"
         self.progress_pct = 100.0
-        self.progress_stage = (f"Saved to {friendly_dir(self.output_dir)}"
+        self.progress_stage = (f"Saved to {friendly_dir(self.job_output_dir)}"
                                if results else "Nothing to save")
         self.progress_detail = (f"{len(results)} file"
                                 f"{'s' if len(results) != 1 else ''}"
                                 if results else "")
-        self.progress_foot = (f"{friendly_dir(self.output_dir)} · click to open"
+        self.progress_foot = (f"{friendly_dir(self.job_output_dir)} · click to open"
                               if results else "Check the source images")
         self.progress_dirty = True
         if self.progress_visible:
@@ -1914,7 +1920,7 @@ class LustreApp:
         if results:
             title = (f"{len(results)} files ready" if len(results) > 1
                      else titles.get(self.job_action, "Done"))
-            sub = f"Saved to {friendly_dir(self.output_dir)} · click to open"
+            sub = f"Saved to {friendly_dir(self.job_output_dir)} · click to open"
             kind = "ok"
         else:
             title = "Nothing to save"
@@ -1927,8 +1933,17 @@ class LustreApp:
             self.pending_toast = None
             self._show_toast(title, sub, kind)
 
+        completed = {os.path.normcase(str(path.resolve())) for path in self.job_files}
+        remaining = []
+        for path in self.staged:
+            try:
+                key = os.path.normcase(str(path.resolve()))
+            except OSError:
+                key = os.path.normcase(str(path))
+            if key not in completed:
+                remaining.append(path)
         self.job_files = []
-        self.staged = []
+        self.staged = remaining
         self.stage_cache.clear()
         self._refresh_stage()
         log(f"job done: {self.job_action}, {len(results)} file(s)")

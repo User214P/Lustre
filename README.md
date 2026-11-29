@@ -36,18 +36,40 @@ Python 3.10+ with these packages:
 pip install -r requirements.txt
 ```
 
-The AI background remover needs Node.js. Dependencies and models are already in `ai/`:
+The AI background remover is optional and requires Node.js 18+.
 
 ```bat
 cd ai
-npm install
+npm ci
+npm test
 ```
 
 Python packages: `pillow`, `numpy`, `opencv-python`, `pillow-heif` (HEIC/HEIF/AVIF input).
 
 ### Models
 
-`ai/u2net_human_seg.onnx` is preferred for portraits. If it does not find a person, Lustre retries with `ai/isnet-general-use.onnx`. `ai/u2net.onnx` is a final fallback. If Node or the models are missing, Lustre still works and uses OpenCV GrabCut for background removal.
+ONNX model files are intentionally **not committed** to this repository because they are large binary assets. Obtain the model files from their respective upstream model projects and place them directly in `ai/`:
+
+| Filename | Purpose |
+| --- | --- |
+| `u2net_human_seg.onnx` | Preferred first pass for portraits |
+| `isnet-general-use.onnx` | General-purpose retry when the portrait mask is clearly empty or full |
+| `u2net.onnx` | Fallback model when the other models are unavailable |
+
+The worker loads the selected model on demand. If Node.js, the npm dependencies, or all model files are unavailable, Lustre remains usable and uses OpenCV GrabCut for background removal instead.
+
+### Diagnostics
+
+Run the built-in checks before reporting an issue:
+
+```bat
+python -m compileall -q .
+python -m unittest discover -s tests -v
+cd ai
+npm test
+```
+
+The Python tests cover file handling and conversion basics; `npm test` checks the Node worker's syntax.
 
 ## Output
 
@@ -59,6 +81,7 @@ Results go to **`Pictures\Lustre`** by default. Change it from the tray menu: *C
 - `engine.py` — image loading, cutout, conversion, PDF, and progress reporting.
 - `render.py` — Liquid Glass surfaces with Pillow: selection panel, progress card, stage pill, toast, tray icon.
 - `ai/remove.js` — Node worker for the segmentation models.
+- `tests/` — Python regression tests for the image engine.
 - `assets/lustre.ico` — tray and shortcut icon.
 
 Settings: `%APPDATA%\Lustre\config.json`  

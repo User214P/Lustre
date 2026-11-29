@@ -8,6 +8,7 @@ Node worker runs a U²-Net / IS-Net segmentation model for clean cutouts.
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 import tempfile
 import time
@@ -65,9 +66,21 @@ def default_output_dir() -> Path:
     return out
 
 
+def _safe_stem(stem: str) -> str:
+    """Return a Windows-safe filename stem, including reserved device names."""
+    safe = "".join(c for c in str(stem) if c not in '<>:"/\\|?*')
+    safe = safe.strip().rstrip(". ")[:180] or "image"
+    reserved = {"CON", "PRN", "AUX", "NUL"}
+    reserved.update(f"{prefix}{number}" for prefix in ("COM", "LPT")
+                    for number in range(1, 10))
+    if safe.upper() in reserved:
+        safe = f"_{safe}"
+    return safe
+
+
 def unique_path(folder: Path, stem: str, suffix: str) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
-    safe = "".join(c for c in stem if c not in '<>:"/\\|?*').strip() or "image"
+    safe = _safe_stem(stem)
     candidate = folder / f"{safe}{suffix}"
     n = 2
     while candidate.exists():
@@ -77,21 +90,18 @@ def unique_path(folder: Path, stem: str, suffix: str) -> Path:
 
 
 def load_image(path: str | Path) -> Image.Image:
-    img = Image.open(path)
-    try:
-        img.seek(0)
-    except Exception:
-        pass
-    img = ImageOps.exif_transpose(img)
-    if img.mode == "P":
-        img = img.convert("RGBA")
-    elif img.mode in ("LA", "PA"):
-        img = img.convert("RGBA")
-    elif img.mode == "CMYK":
-        img = img.convert("RGB")
-    elif img.mode == "1":
-        img = img.convert("L")
-    return img
+    """Load the first frame, apply EXIF orientation, and detach from the file."""
+    with Image.open(path) as source:
+        source.seek(0)
+        img = ImageOps.exif_transpose(source)
+        img.load()
+        if img.mode in ("P", "LA", "PA"):
+            img = img.convert("RGBA")
+        elif img.mode == "CMYK":
+            img = img.convert("RGB")
+        elif img.mode == "1":
+            img = img.convert("L")
+        return img.copy()
 
 
 def flatten(img: Image.Image, color=(255, 255, 255)) -> Image.Image:
@@ -120,7 +130,12 @@ def _save_kwargs(img: Image.Image) -> dict:
 
 def ai_available() -> bool:
     models = (HUMAN, ISNET, U2NET)
-    return any(m.is_file() for m in models) and (AI_DIR / "node_modules").is_dir()
+    return (
+        shutil.which("node") is not None
+        and (AI_DIR / "remove.js").is_file()
+        and any(model.is_file() for model in models)
+        and (AI_DIR / "node_modules").is_dir()
+    )
 
 
 def ai_model() -> Path | None:
@@ -139,10 +154,15 @@ def ai_cutout(src: str | Path, dest: Path, emit) -> None:
         raise RuntimeError("No segmentation model is installed")
     dest = Path(dest).resolve()
 
+    node = shutil.which("node")
+    if node is None:
+        raise RuntimeError("Node.js is not installed or is not on PATH")
+
     def run(active: Path) -> None:
         proc = subprocess.run(
-            ["node", str(AI_DIR / "remove.js"), str(normalized), str(dest), str(active)],
-            capture_output=True, text=True, timeout=300, cwd=str(AI_DIR),
+            [node, str(AI_DIR / "remove.js"), str(normalized), str(dest), str(active)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=300, cwd=str(AI_DIR),
         )
         if proc.returncode != 0:
             detail = (proc.stderr or proc.stdout or "").strip().splitlines()
@@ -153,10 +173,10 @@ def ai_cutout(src: str | Path, dest: Path, emit) -> None:
     emit(26, "Loading model", model.name.replace(".onnx", ""))
     with tempfile.TemporaryDirectory(prefix="lustre-ai-") as td:
         normalized = Path(td) / "input.png"
-        img = load_image(src)
-        if img.mode not in ("RGB", "RGBA"):
-            img = img.convert("RGBA" if "A" in img.getbands() else "RGB")
-        img.save(normalized, "PNG")
+        with load_image(src) as img:
+            if img.mode not in ("RGB", "RGBA"):
+                img = img.convert("RGBA" if "A" in img.getbands() else "RGB")
+            img.save(normalized, "PNG")
         emit(42, "Removing background", Path(src).name)
         run(model)
 
@@ -177,8 +197,8 @@ def ai_cutout(src: str | Path, dest: Path, emit) -> None:
 
 def grabcut_cutout(src: str | Path, dest: Path, emit) -> None:
     emit(42, "Finding subject", Path(src).name)
-    img = load_image(src)
-    arr = np.array(flatten(img))
+    with load_image(src) as img:
+        arr = np.array(flatten(img))
     bgr = cv2.cvtColor(arr, cv2.COLOR_RGB2BGR)
     h, w = bgr.shape[:2]
     if min(h, w) < 12:
@@ -256,39 +276,44 @@ def convert(src: str | Path, fmt: str, outdir: Path, emit) -> Path:
     if fmt not in FORMATS:
         raise ValueError(f"Unknown format: {fmt}")
     emit(8, "Reading image", src.name)
-    img = load_image(src)
     ext = FORMATS[fmt]["ext"]
     dest = unique_path(outdir, src.stem, ext)
     emit(46, f"Converting to {fmt.upper()}", src.name)
-    kw = _save_kwargs(img)
 
-    if fmt == "jpg":
-        img = flatten(img)
-        img.save(dest, "JPEG", quality=93, optimize=True, progressive=True, **kw)
-    elif fmt == "png":
-        if img.mode not in ("RGB", "RGBA", "L"):
-            img = img.convert("RGBA" if "A" in img.getbands() else "RGB")
-        img.save(dest, "PNG", optimize=True, **kw)
-    elif fmt == "webp":
-        if img.mode not in ("RGB", "RGBA"):
-            img = img.convert("RGBA" if "A" in img.getbands() else "RGB")
-        img.save(dest, "WEBP", quality=93, method=6, **kw)
-    elif fmt == "bmp":
-        img = flatten(img)
-        img.save(dest, "BMP")
-    elif fmt == "tiff":
-        if img.mode not in ("RGB", "RGBA", "L"):
-            img = img.convert("RGBA" if "A" in img.getbands() else "RGB")
-        img.save(dest, "TIFF", compression="tiff_lzw", **kw)
-    elif fmt == "ico":
-        img = img.convert("RGBA")
-        side = max(img.size)
-        square = Image.new("RGBA", (side, side), (0, 0, 0, 0))
-        square.paste(img, ((side - img.width) // 2, (side - img.height) // 2), img)
-        square.save(dest, "ICO", sizes=[(16, 16), (24, 24), (32, 32), (48, 48),
-                                        (64, 64), (128, 128), (256, 256)])
-    else:
-        raise ValueError(f"Unknown format: {fmt}")
+    try:
+        with load_image(src) as source:
+            img = source
+            kw = _save_kwargs(source)
+            if fmt == "jpg":
+                img = flatten(source)
+                img.save(dest, "JPEG", quality=93, optimize=True, progressive=True, **kw)
+            elif fmt == "png":
+                if img.mode not in ("RGB", "RGBA", "L"):
+                    img = img.convert("RGBA" if "A" in img.getbands() else "RGB")
+                img.save(dest, "PNG", optimize=True, **kw)
+            elif fmt == "webp":
+                if img.mode not in ("RGB", "RGBA"):
+                    img = img.convert("RGBA" if "A" in img.getbands() else "RGB")
+                img.save(dest, "WEBP", quality=93, method=6, **kw)
+            elif fmt == "bmp":
+                img = flatten(source)
+                img.save(dest, "BMP")
+            elif fmt == "tiff":
+                if img.mode not in ("RGB", "RGBA", "L"):
+                    img = img.convert("RGBA" if "A" in img.getbands() else "RGB")
+                img.save(dest, "TIFF", compression="tiff_lzw", **kw)
+            elif fmt == "ico":
+                img = source.convert("RGBA")
+                side = max(img.size)
+                square = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+                square.paste(img, ((side - img.width) // 2, (side - img.height) // 2), img)
+                square.save(dest, "ICO", sizes=[(16, 16), (24, 24), (32, 32), (48, 48),
+                                                (64, 64), (128, 128), (256, 256)])
+            else:
+                raise ValueError(f"Unknown format: {fmt}")
+    except Exception:
+        dest.unlink(missing_ok=True)
+        raise
 
     emit(92, "Saving file", dest.name)
     return dest
@@ -298,18 +323,25 @@ def make_pdf(paths: list[str | Path], outdir: Path, emit) -> Path:
     paths = [Path(p) for p in paths]
     pages: list[Image.Image] = []
     total = max(1, len(paths))
-    for i, path in enumerate(paths):
-        emit(6 + int(70 * i / total), f"Page {i + 1} of {total}", path.name)
-        pages.append(flatten(load_image(path)))
-    if not pages:
-        raise ValueError("No images to place in the PDF")
-    emit(84, "Building PDF", f"{total} page{'s' if total != 1 else ''}")
-    if len(paths) == 1:
-        dest = unique_path(outdir, paths[0].stem, ".pdf")
-    else:
-        dest = unique_path(outdir, "Lustre Collection", ".pdf")
-    pages[0].save(dest, "PDF", save_all=True, append_images=pages[1:],
-                  resolution=150.0, quality=88)
+    dest = unique_path(
+        outdir, paths[0].stem if len(paths) == 1 else "Lustre Collection", ".pdf"
+    )
+    try:
+        for i, path in enumerate(paths):
+            emit(6 + int(70 * i / total), f"Page {i + 1} of {total}", path.name)
+            with load_image(path) as source:
+                pages.append(flatten(source).copy())
+        if not pages:
+            raise ValueError("No images to place in the PDF")
+        emit(84, "Building PDF", f"{total} page{'s' if total != 1 else ''}")
+        pages[0].save(dest, "PDF", save_all=True, append_images=pages[1:],
+                      resolution=150.0, quality=88)
+    except Exception:
+        dest.unlink(missing_ok=True)
+        raise
+    finally:
+        for page in pages:
+            page.close()
     emit(95, "Saving PDF", dest.name)
     return dest
 
@@ -328,6 +360,11 @@ def process(paths: list[str | Path], action: str, outdir: Path, emit) -> list[Pa
     paths = [Path(p) for p in paths]
     if not paths:
         raise ValueError("Choose at least one image")
+    if action not in ACTIONS:
+        raise ValueError(f"Unknown action: {action}")
+    missing = [str(path) for path in paths if not path.is_file()]
+    if missing:
+        raise FileNotFoundError(f"Input file not found: {missing[0]}")
     outdir = Path(outdir)
     started = time.time()
 

@@ -13,27 +13,32 @@ const STD_U2 = [0.229, 0.224, 0.225];
 const MEAN_IS = [0.5, 0.5, 0.5];
 const STD_IS = [1.0, 1.0, 1.0];
 
-let session = null;
-let config = null;
+const sessions = new Map();
 
 async function getSession(modelPath) {
-  if (!session) {
-    const isnet = /isnet/i.test(path.basename(modelPath));
-    config = isnet
+  const resolvedPath = path.resolve(modelPath);
+  if (!sessions.has(resolvedPath)) {
+    const isnet = /isnet/i.test(path.basename(resolvedPath));
+    const config = isnet
       ? { size: 1024, mean: MEAN_IS, std: STD_IS }
       : { size: 320, mean: MEAN_U2, std: STD_U2 };
-    session = await ort.InferenceSession.create(modelPath, {
+    const session = await ort.InferenceSession.create(resolvedPath, {
       graphOptimizationLevel: "all",
       executionProviders: ["cpu"],
     });
+    sessions.set(resolvedPath, { session, config });
   }
-  return session;
+  return sessions.get(resolvedPath);
 }
 
 async function removeBackground(inputPath, outputPath, modelPath) {
   const meta = await sharp(inputPath).metadata();
-  const sess = await getSession(modelPath);
-  const { size: SIZE, mean: MEAN, std: STD } = config;
+  if (!meta.width || !meta.height) {
+    throw new Error("Input image has invalid dimensions");
+  }
+  const loaded = await getSession(modelPath);
+  const sess = loaded.session;
+  const { size: SIZE, mean: MEAN, std: STD } = loaded.config;
 
   const { data } = await sharp(inputPath)
     .resize(SIZE, SIZE, { fit: "fill" })
@@ -41,10 +46,8 @@ async function removeBackground(inputPath, outputPath, modelPath) {
     .raw()
     .toBuffer({ resolveWithObject: true });
 
-  let maxv = 0;
-  for (let i = 0; i < data.length; i++) if (data[i] > maxv) maxv = data[i];
-  maxv = Math.max(maxv, 1e-6);
-
+  // Sharp returns 8-bit channel values. Normalise against the fixed 255
+  // range so dark or low-contrast images are not artificially brightened.
   // NHWC -> NCHW, normalized
   const input = new Float32Array(1 * 3 * SIZE * SIZE);
   const plane = SIZE * SIZE;
@@ -53,7 +56,7 @@ async function removeBackground(inputPath, outputPath, modelPath) {
       const src = (y * SIZE + x) * 3;
       const dst = y * SIZE + x;
       for (let c = 0; c < 3; c++) {
-        input[c * plane + dst] = (data[src + c] / maxv - MEAN[c]) / STD[c];
+        input[c * plane + dst] = (data[src + c] / 255.0 - MEAN[c]) / STD[c];
       }
     }
   }
@@ -61,6 +64,9 @@ async function removeBackground(inputPath, outputPath, modelPath) {
   const tensor = new ort.Tensor("float32", input, [1, 3, SIZE, SIZE]);
   const out = await sess.run({ [sess.inputNames[0]]: tensor });
   const pred = out[sess.outputNames[0]].data;
+  if (pred.length !== SIZE * SIZE) {
+    throw new Error(`Unexpected model output size: ${pred.length}`);
+  }
 
   let mn = Infinity, mx = -Infinity;
   for (let i = 0; i < pred.length; i++) {
@@ -93,11 +99,23 @@ async function removeBackground(inputPath, outputPath, modelPath) {
     .png()
     .toBuffer();
 
-  await sharp(inputPath)
-    .ensureAlpha()
-    .composite([{ input: maskFull, blend: "dest-in" }])
-    .png()
-    .toFile(outputPath);
+  const outputDir = path.dirname(path.resolve(outputPath));
+  fs.mkdirSync(outputDir, { recursive: true });
+  const temporaryOutput = path.join(
+    outputDir, `.lustre-${process.pid}-${Date.now()}.tmp.png`
+  );
+  try {
+    await sharp(inputPath)
+      .ensureAlpha()
+      .composite([{ input: maskFull, blend: "dest-in" }])
+      .png()
+      .toFile(temporaryOutput);
+    fs.rmSync(outputPath, { force: true });
+    fs.renameSync(temporaryOutput, outputPath);
+  } catch (error) {
+    fs.rmSync(temporaryOutput, { force: true });
+    throw error;
+  }
 
   return { width: meta.width, height: meta.height, model: path.basename(modelPath) };
 }
