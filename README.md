@@ -25,11 +25,7 @@ Everything is local. Nothing is uploaded.
 
 ## Run
 
-Double-click **`Lustre`** on the Desktop, or:
-
-```bat
-pythonw lustre.py
-```
+After first-time setup, double-click **`setup.bat`** again only when you need to repair or update dependencies. To launch the app directly, use `.venv\\Scripts\\pythonw.exe lustre.py` for the tray host; the tray menu opens the PyQt6 workspace. Run `.venv\\Scripts\\python.exe qt_app.py` to open the workspace by itself.
 
 The primary interaction is `Ctrl + Shift + mouse-wheel` while image files are selected in File Explorer. Release Ctrl and Shift to execute the highlighted action.
 
