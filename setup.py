@@ -132,7 +132,8 @@ def main() -> int:
         raise RuntimeError("npm was not found beside Node.js. Reopen PowerShell/Windows Terminal and rerun setup.bat.")
     log("Installing AI worker dependencies with npm ci...")
     if npm.lower().endswith((".cmd", ".bat")):
-        run(["cmd.exe", "/d", "/s", "/c", '"' + npm + '" ci'], cwd=AI)
+        log("$ call " + subprocess.list2cmdline([npm, "ci"]))
+        subprocess.run(f'call "{npm}" ci', cwd=AI, check=True, shell=True)
     else:
         run([npm, "ci"], cwd=AI)
     log("Running final installation checks...")
