@@ -123,7 +123,7 @@ class Bridge(QObject):
             return
         problems = engine.ai_diagnostics() if action == "cutout" else []
         if problems:
-            self.jobFailed.emit("AI setup is incomplete:\\n• " + "\\n• ".join(problems) + "\\n\\nRun setup.bat to repair the installation.")
+            self.jobFailed.emit("AI setup is incomplete:\n• " + "\n• ".join(problems) + "\n\nRun setup.bat to repair the installation.")
             return
         self.job = Job(self.files.copy(), action, self.output_dir)
         self.job.progress.connect(self.jobProgress)
@@ -192,7 +192,7 @@ class MainWindow(QMainWindow):
             self.setWindowIcon(QIcon(str(icon)))
         self.view = WorkspaceView(self)
         self.bridge = Bridge(self)
-        self.view.filesDropped.connect(self.bridge.addDroppedFiles)
+        self.view.filesDropped.connect(lambda paths: self.bridge.addDroppedFiles(paths))
         self.channel = QWebChannel(self.view.page())
         self.channel.registerObject("lustre", self.bridge)
         self.view.page().setWebChannel(self.channel)
