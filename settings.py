@@ -156,6 +156,8 @@ class LustreWorkspace(tk.Tk):
         return frame
 
     def show_page(self, name: str):
+        if self.busy and name != self.page:
+            return
         self.page = name
         self.page_title.config(text=name)
         for key, button in self.nav_buttons.items():
@@ -210,6 +212,8 @@ class LustreWorkspace(tk.Tk):
                     9, MUTED, wraplength=330, justify="left").pack(anchor="w")
 
     def add_files(self):
+        if self.busy:
+            return
         names = filedialog.askopenfilenames(
             title="Choose images",
             filetypes=[("Supported images", "*.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff *.gif *.ico *.heic *.heif *.avif"),
@@ -359,6 +363,8 @@ class LustreWorkspace(tk.Tk):
         files = list(self.files)
         self.busy = True
         self.run_button.config(state="disabled", text="Working…")
+        for button in self.nav_buttons.values():
+            button.config(state="disabled")
         self.status_label.config(text="Preparing files…", fg=ACCENT)
         self.progress.set(0)
         outdir = Path(self.cfg.get("output_dir") or engine.default_output_dir())
@@ -390,12 +396,16 @@ class LustreWorkspace(tk.Tk):
                     self.results = event[1]
                     self.busy = False
                     self.run_button.config(state="normal", text="Run on selected images  →")
+                    for button in self.nav_buttons.values():
+                        button.config(state="normal")
                     self.status_label.config(text=f"Complete · {len(self.results)} output file(s) created",
                                               fg=GREEN)
                     self._preview_section(self.content)
                 elif event[0] == "error":
                     self.busy = False
                     self.run_button.config(state="normal", text="Run on selected images  →")
+                    for button in self.nav_buttons.values():
+                        button.config(state="normal")
                     self.status_label.config(text="Couldn't complete this task", fg=RED)
                     messagebox.showerror("Lustre — processing error", event[1], parent=self)
         except queue.Empty:
@@ -427,7 +437,9 @@ class LustreWorkspace(tk.Tk):
 
     def open_output(self):
         try:
-            folder = Path(self.cfg.get("output_dir") or engine.default_output_dir())
+            folder = self.results[0].parent if self.results else Path(
+                self.cfg.get("output_dir") or engine.default_output_dir()
+            )
             os.startfile(str(folder))
         except (OSError, AttributeError) as exc:
             messagebox.showerror("Lustre", str(exc), parent=self)
