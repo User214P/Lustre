@@ -274,6 +274,7 @@ unhook = _fn(user32, "UnhookWindowsHookEx", BOOL, [HHOOK])
 call_next_hook = _fn(user32, "CallNextHookEx", LRESULT, [HHOOK, ctypes.c_int, WPARAM, LPARAM])
 get_async_key = _fn(user32, "GetAsyncKeyState", SHORT, [ctypes.c_int])
 get_cursor_pos = _fn(user32, "GetCursorPos", BOOL, [ctypes.POINTER(POINT)])
+get_foreground_window = _fn(user32, "GetForegroundWindow", HWND, [])
 set_cursor_pos = _fn(user32, "SetCursorPos", BOOL, [ctypes.c_int, ctypes.c_int])
 set_cursor = _fn(user32, "SetCursor", HCURSOR, [HCURSOR])
 load_cursor = _fn(user32, "LoadCursorW", HCURSOR, [HINSTANCE, ctypes.c_void_p])
@@ -575,6 +576,42 @@ def friendly_dir(path: Path) -> str:
     except OSError:
         pass
     return clip_text(str(path), 42)
+
+
+
+def read_explorer_selected_files() -> list[Path]:
+    """Read selected files from the foreground Explorer window via Shell COM."""
+    initialized = False
+    try:
+        import pythoncom
+        import win32com.client
+        pythoncom.CoInitialize()
+        initialized = True
+        foreground = int(get_foreground_window() or 0)
+        shell = win32com.client.Dispatch("Shell.Application")
+        for window in shell.Windows():
+            try:
+                if int(window.HWND) != foreground:
+                    continue
+                selected = window.Document.SelectedItems()
+                paths = []
+                for index in range(selected.Count):
+                    item = selected.Item(index)
+                    path = Path(str(item.Path))
+                    if path.is_file() and is_image(path):
+                        paths.append(path)
+                return paths
+            except Exception:
+                continue
+    except Exception as exc:
+        log(f"Explorer selection lookup unavailable: {exc}")
+    finally:
+        if initialized:
+            try:
+                pythoncom.CoUninitialize()
+            except Exception:
+                pass
+    return []
 
 
 def read_clipboard_files() -> list[Path]:
@@ -1321,7 +1358,9 @@ class LustreApp:
         return False, int(hit) if isinstance(hit, int) else -1
 
     def _begin_wheel_gesture(self, direction: int) -> None:
-        files = [p for p in read_clipboard_files() if is_image(p)]
+        files = read_explorer_selected_files()
+        if not files:
+            files = [p for p in read_clipboard_files() if is_image(p)]
         if not self.wheel_gesture_active or self.job_busy or not files:
             self.wheel_gesture_active = False
             return

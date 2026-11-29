@@ -59,7 +59,7 @@ class App(tk.Tk):
         self.wheel=tk.BooleanVar(value=bool(self.cfg.get("wheel_enabled",True)))
         tk.Checkbutton(tile,text="Enable Ctrl + Shift + mouse-wheel gesture",variable=self.wheel,
             bg=PANEL,fg=TEXT,selectcolor=TILE,activebackground=PANEL,font=("Segoe UI Semibold",10)).pack(anchor="w")
-        self.label(tile,"Select images in Explorer, hold Ctrl + Shift and scroll to choose an action.",9,MUTED).pack(anchor="w",pady=(8,0))
+        self.label(tile,"Select images in Explorer, hold Ctrl + Shift and scroll to choose an action. No copy step needed.",9,MUTED).pack(anchor="w",pady=(8,0))
         self.label(body,"OUTPUT LOCATION",9,ACCENT).pack(anchor="w")
         self.label(body,"Where processed images are saved.",9,MUTED).pack(anchor="w",pady=(3,10))
         tile2=tk.Frame(body,bg=PANEL,padx=14,pady=14); tile2.pack(fill="x",pady=(0,22))
