@@ -8,7 +8,6 @@ Node worker runs a U²-Net / IS-Net segmentation model for clean cutouts.
 
 from __future__ import annotations
 
-import io
 import subprocess
 import tempfile
 import time

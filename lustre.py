@@ -7,16 +7,16 @@ Three tools live behind one global shortcut:
   * PDF maker from several images
 
 The app has no browser, no server and no console window. It lives in the
-tray, shows a radial menu at the cursor, keeps a small drop stage on screen
-and reports progress with a circular ring. Everything is rendered locally
-with Pillow and shown with per-pixel layered Win32 windows.
+tray, opens a Liquid Glass selection panel at the cursor, keeps a small drop
+stage on screen and reports progress with a liquid ring driven by the real
+processing state. Everything is rendered locally with Pillow and shown with
+per-pixel layered Win32 windows.
 """
 
 from __future__ import annotations
 
 import ctypes
 import json
-import math
 import os
 import queue
 import sys
@@ -93,7 +93,7 @@ def _fatal(message: str) -> None:
 
 
 try:
-    from PIL import Image, ImageChops, ImageDraw
+    from PIL import Image, ImageChops
 
     import render
     import engine
@@ -137,8 +137,6 @@ ULONG_PTR = ctypes.c_size_t
 SHORT = ctypes.c_short
 ATOM = ctypes.c_ushort
 HHOOK = HANDLE
-HRGN = HANDLE
-HBITMAP = HANDLE
 HGDIOBJ = HANDLE
 HOOKPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_int, WPARAM, LPARAM)
 WNDPROC = ctypes.WINFUNCTYPE(LRESULT, HWND, UINT, WPARAM, LPARAM)
@@ -289,8 +287,6 @@ update_layered = _fn(user32, "UpdateLayeredWindow", BOOL, [
 ])
 show_window = _fn(user32, "ShowWindow", BOOL, [HWND, ctypes.c_int])
 is_visible = _fn(user32, "IsWindowVisible", BOOL, [HWND])
-set_window_pos = _fn(user32, "SetWindowPos", BOOL, [HWND, HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, UINT])
-get_window_rect = _fn(user32, "GetWindowRect", BOOL, [HWND, ctypes.POINTER(RECT)])
 monitor_from_point = _fn(user32, "MonitorFromPoint", HANDLE, [POINT, DWORD])
 get_monitor_info = _fn(user32, "GetMonitorInfoW", BOOL, [HANDLE, ctypes.POINTER(MONITORINFO)])
 track_mouse_event = _fn(user32, "TrackMouseEvent", BOOL, [ctypes.POINTER(TRACKMOUSEEVENT)])
@@ -305,7 +301,6 @@ track_popup_menu = _fn(user32, "TrackPopupMenu", UINT, [
     HMENU, UINT, ctypes.c_int, ctypes.c_int, ctypes.c_int, HWND, ctypes.c_void_p,
 ])
 destroy_menu = _fn(user32, "DestroyMenu", BOOL, [HMENU])
-message_box = _fn(user32, "MessageBoxW", ctypes.c_int, [HWND, LPCWSTR, LPCWSTR, UINT])
 open_clipboard = _fn(user32, "OpenClipboard", BOOL, [HWND])
 get_clipboard_data = _fn(user32, "GetClipboardData", HANDLE, [UINT])
 close_clipboard = _fn(user32, "CloseClipboard", BOOL, [])
@@ -350,7 +345,6 @@ WM_MOUSEMOVE = 0x0200
 WM_LBUTTONDOWN = 0x0201
 WM_LBUTTONUP = 0x0202
 WM_LBUTTONDBLCLK = 0x0203
-WM_RBUTTONDOWN = 0x0204
 WM_RBUTTONUP = 0x0205
 WM_MOUSEWHEEL = 0x020A
 WM_DROPFILES = 0x0233
@@ -358,7 +352,6 @@ WM_MOUSELEAVE = 0x02A3
 WM_NULL = 0x0000
 WM_APP = 0x8000
 WM_APP_JOB = WM_APP + 1
-WM_APP_DONUT_READY = WM_APP + 2
 WM_APP_TRAY = WM_APP + 3
 WM_APP_CLICK_TRIGGER = WM_APP + 4
 WM_APP_OUTSIDE_CLICK = WM_APP + 5
@@ -374,11 +367,6 @@ WS_EX_TRANSPARENT = 0x00000020
 WS_EX_ACCEPTFILES = 0x00000010
 SW_HIDE = 0
 SW_SHOWNOACTIVATE = 4
-SWP_NOSIZE = 0x0001
-SWP_NOMOVE = 0x0002
-SWP_NOACTIVATE = 0x0010
-SWP_SHOWWINDOW = 0x0040
-HWND_TOPMOST = ctypes.c_void_p(-1)
 ULW_ALPHA = 2
 AC_SRC_OVER = 0
 AC_SRC_ALPHA = 1
@@ -451,12 +439,11 @@ BIF_NEWDIALOGSTYLE = 0x0040
 BIF_EDITBOX = 0x0010
 ERROR_ALREADY_EXISTS = 183
 
-DONUT_SIZE = 520
-DONUT_INNER = DONUT_SIZE * 0.196
-DONUT_OUTER = DONUT_SIZE / 2 - 18
-STAGE_W, STAGE_H = 226, 58
-PROGRESS_SIZE = 250
-TOAST_W, TOAST_H = 384, 96
+# Surface sizes live in the renderer so window and artwork stay in step.
+PANEL_W, PANEL_H = render.PANEL_W, render.PANEL_H
+STAGE_W, STAGE_H = render.STAGE_W, render.STAGE_H
+PROGRESS_W, PROGRESS_H = render.PROGRESS_W, render.PROGRESS_H
+TOAST_W, TOAST_H = render.TOAST_W, render.TOAST_H
 
 
 # ------------------------------------------------------------------- helpers
@@ -674,147 +661,14 @@ def autostart_command() -> str:
     return f'"{pythonw_path()}" "{Path(__file__).resolve()}"'
 
 
-class DonutCache:
-    """Renders the radial menu off the UI thread and reuses the ring art."""
-
-    def __init__(self, host: int, size: int = DONUT_SIZE):
-        self.host = host
-        self.size = size
-        self.base: dict[int, Image.Image] = {}
-        self.rings: dict[int, Image.Image] = {}
-        self.cancel: Image.Image | None = None
-        self.lock = threading.RLock()
-        self.render_lock = threading.Lock()
-        self.queue: queue.Queue = queue.Queue()
-        self.pending: set[tuple[str, int]] = set()
-        self.center_mask = self._make_mask()
-        self.thread = threading.Thread(target=self._worker, daemon=True,
-                                       name="lustre-donut-render")
-        self.thread.start()
-
-    def _make_mask(self) -> Image.Image:
-        mask = Image.new("L", (self.size, self.size), 0)
-        r = max(1, int(self.size * 0.196) - 1)
-        c = self.size / 2
-        ImageDraw.Draw(mask).ellipse([c - r, c - r, c + r, c + r], fill=255)
-        return mask
-
-    def request(self, kind: str, value: int = 0) -> None:
-        key = (kind, value)
-        with self.lock:
-            if kind == "ring" and value in self.rings:
-                return
-            if kind == "base" and value in self.base:
-                return
-            if kind == "cancel" and self.cancel is not None:
-                return
-            if key in self.pending:
-                return
-            self.pending.add(key)
-        self.queue.put(key)
-
-    def _worker(self) -> None:
-        while True:
-            item = self.queue.get()
-            if item is None:
-                return
-            kind, value = item
-            rendered = None
-            try:
-                if kind == "ring":
-                    with self.lock:
-                        already = value in self.rings
-                    if not already:
-                        with self.render_lock:
-                            rendered = render.render_donut(self.size, count=1, hover=value)
-                        with self.lock:
-                            self.rings[value] = rendered
-                elif kind == "base":
-                    with self.lock:
-                        already = value in self.base
-                    if not already:
-                        with self.render_lock:
-                            rendered = render.render_donut(self.size, count=value)
-                        with self.lock:
-                            self.base[value] = rendered
-                elif kind == "cancel":
-                    with self.lock:
-                        already = self.cancel is not None
-                    if not already:
-                        with self.render_lock:
-                            rendered = render.render_donut(self.size, count=1, center_hover=True)
-                        with self.lock:
-                            self.cancel = rendered
-            except Exception:
-                log("donut render failed:\n" + traceback.format_exc())
-            finally:
-                with self.lock:
-                    self.pending.discard((kind, value))
-            if rendered is not None:
-                post_message(self.host, WM_APP_DONUT_READY, 0, 0)
-
-    def ensure_base(self, count: int, sync: bool = False) -> Image.Image | None:
-        count = max(0, int(count))
-        with self.lock:
-            if count in self.base:
-                return self.base[count]
-        if sync:
-            with self.render_lock:
-                with self.lock:
-                    if count in self.base:
-                        return self.base[count]
-                img = render.render_donut(self.size, count=count)
-                with self.lock:
-                    self.base[count] = img
-            return img
-        self.request("base", count)
-        with self.lock:
-            return self.base.get(count) or self.base.get(1) or self.base.get(0)
-
-    def get(self, count: int, hover: int, center: bool) -> Image.Image | None:
-        count = max(0, int(count))
-        if center:
-            with self.lock:
-                if self.cancel is not None:
-                    return self.cancel
-            self.request("cancel", 0)
-            return self.ensure_base(count)
-        base = self.ensure_base(count)
-        if hover < 0:
-            return base
-        with self.lock:
-            ring = self.rings.get(hover)
-        if ring is None:
-            self.request("ring", hover)
-            return base
-        if base is None:
-            return ring
-        out = ring.copy()
-        out.paste(base, (0, 0), self.center_mask)
-        return out
-
-    def prewarm(self) -> None:
-        self.ensure_base(0, sync=True)
-        self.ensure_base(1, sync=True)
-        for i in range(len(render.OPTIONS)):
-            self.request("ring", i)
-        self.request("cancel", 0)
-        for i in range(2, 9):
-            self.request("base", i)
-
-    def shutdown(self) -> None:
-        self.queue.put(None)
-
-
 class LustreApp:
     def __init__(self, demo: str | None = None, demo_job: tuple[str, Path] | None = None):
         self.demo = demo
         self.demo_job = demo_job
-        self.start_time = time.time()
         self.hinst = get_module_handle(None)
         self.host = 0
         self.stage = 0
-        self.donut = 0
+        self.panel = 0
         self.progress = 0
         self.toast = 0
         self.mutex = 0
@@ -830,7 +684,6 @@ class LustreApp:
         self.cursor_arrow = load_cursor(None, ctypes.c_void_p(IDC_ARROW))
         self.cursor_hand = load_cursor(None, ctypes.c_void_p(IDC_HAND))
         self.wndproc_cb = WNDPROC(self._wndproc)
-        self.donut_cache: DonutCache | None = None
         self.events: queue.Queue = queue.Queue()
         self.cleaned = False
         self.com_initialized = False
@@ -850,18 +703,18 @@ class LustreApp:
         self.stage_hover = False
         self.stage_drag: dict | None = None
         self.stage_cache: dict[tuple[bool, str], Image.Image] = {}
-        self.ignore_stage_click_until = 0.0
 
-        self.donut_open = False
-        self.donut_x = 0
-        self.donut_y = 0
-        self.donut_hover = -1
-        self.donut_center = False
-        self.donut_alpha = 255
-        self.donut_fade = False
-        self.donut_img: Image.Image | None = None
-        self.donut_open_at = 0.0
-        self.last_outside_close = 0.0
+        self.panel_open = False
+        self.panel_dir = 0  # +1 fading in, -1 fading out, 0 settled
+        self.panel_x = 0
+        self.panel_y = 0
+        self.panel_hover = -1
+        self.panel_center = False
+        self.panel_alpha = 255
+        self.panel_focus = 1.0
+        self.panel_img: Image.Image | None = None
+        self.panel_open_at = 0.0
+        self.panel_center_at: tuple[int, int] | None = None
         self.key_prev: dict[int, bool] = {}
         self.swallow_next_up = False
 
@@ -871,11 +724,17 @@ class LustreApp:
         self.progress_pct = 0.0
         self.progress_stage = ""
         self.progress_detail = ""
+        self.progress_action = ""
+        self.progress_foot = ""
+        self.progress_state = "running"
+        self.progress_phase = 0.0
+        self.progress_alpha = 255
+        self.progress_dir = 0
+        self.progress_hold_until = 0.0
         self.progress_img: Image.Image | None = None
         self.progress_dirty = False
         self.progress_last_render = 0.0
-        self.progress_hide_at = 0.0
-        self.pending_results: list[Path] | None = None
+        self.progress_center: tuple[int, int] | None = None
         self.pending_toast: tuple[str, str, str] | None = None
 
         self.toast_visible = False
@@ -977,8 +836,8 @@ class LustreApp:
         else:
             show_window(self.stage, SW_HIDE)
 
-        self.donut_cache = DonutCache(self.host)
-        self.donut_cache.prewarm()
+        threading.Thread(target=render.warm_up, daemon=True,
+                         name="lustre-warm").start()
         set_timer(self.host, TIMER_UI, 30, None)
         log(f"Lustre ready; shortcut {self.hotkey_label}")
         return True
@@ -1066,17 +925,18 @@ class LustreApp:
         self.stage = create_window(base_ex | WS_EX_ACCEPTFILES, CLASS_NAME,
                                    "LustreStage", WS_POPUP, 0, 0,
                                    STAGE_W, STAGE_H, None, None, self.hinst, None)
-        self.donut = create_window(base_ex | WS_EX_ACCEPTFILES, CLASS_NAME,
-                                   "LustreDonut", WS_POPUP, 0, 0,
-                                   DONUT_SIZE, DONUT_SIZE, None, None, self.hinst, None)
+        self.panel = create_window(base_ex | WS_EX_ACCEPTFILES, CLASS_NAME,
+                                   "LustrePanel", WS_POPUP, 0, 0,
+                                   PANEL_W, PANEL_H, None, None,
+                                   self.hinst, None)
         self.progress = create_window(base_ex | WS_EX_TRANSPARENT, CLASS_NAME,
                                       "LustreProgress", WS_POPUP, 0, 0,
-                                      PROGRESS_SIZE, PROGRESS_SIZE, None, None,
+                                      PROGRESS_W, PROGRESS_H, None, None,
                                       self.hinst, None)
         self.toast = create_window(base_ex, CLASS_NAME, "LustreToast", WS_POPUP,
                                    0, 0, TOAST_W, TOAST_H, None, None,
                                    self.hinst, None)
-        for hwnd in (self.stage, self.donut):
+        for hwnd in (self.stage, self.panel):
             if hwnd:
                 drag_accept_files(hwnd, True)
 
@@ -1115,18 +975,14 @@ class LustreApp:
             if msg == WM_APP_JOB:
                 self._handle_events()
                 return 0
-            if msg == WM_APP_DONUT_READY:
-                if self.donut_open:
-                    self._refresh_donut()
-                return 0
             if msg == WM_APP_CLICK_TRIGGER:
-                self._toggle_donut()
+                self._toggle_panel()
                 return 0
             if msg == WM_APP_OUTSIDE_CLICK:
                 self._outside_click()
                 return 0
             if msg == WM_APP_WHEEL:
-                self._donut_wheel(int(wparam))
+                self._panel_wheel(int(wparam))
                 return 0
             if msg == WM_APP_SHOW:
                 self._show_from_second_instance()
@@ -1153,7 +1009,7 @@ class LustreApp:
                 delta = (int(wparam) >> 16) & 0xFFFF
                 if delta & 0x8000:
                     delta -= 0x10000
-                self._donut_wheel(1 if delta > 0 else -1)
+                self._panel_wheel(1 if delta > 0 else -1)
                 return 0
             if msg == WM_CLOSE:
                 if hwnd == self.host:
@@ -1174,8 +1030,8 @@ class LustreApp:
         return def_window_proc(hwnd, msg, wparam, lparam)
 
     def _on_set_cursor(self, hwnd: int) -> int:
-        if hwnd == self.donut and self.donut_open and (
-                self.donut_hover >= 0 or self.donut_center):
+        if hwnd == self.panel and self.panel_open and (
+                self.panel_hover >= 0 or self.panel_center):
             set_cursor(self.cursor_hand)
         elif hwnd in (self.stage, self.toast):
             set_cursor(self.cursor_hand)
@@ -1185,9 +1041,9 @@ class LustreApp:
 
     def _on_hotkey(self, hotkey_id: int) -> None:
         if hotkey_id == HOTKEY_MAIN:
-            self._toggle_donut()
+            self._toggle_panel()
         elif hotkey_id == HOTKEY_ESC:
-            self._close_donut()
+            self._close_panel()
 
     def _mouse_proc(self, ncode, wparam, lparam):
         try:
@@ -1201,16 +1057,18 @@ class LustreApp:
                         self.swallow_next_up = True
                         post_message(self.host, WM_APP_CLICK_TRIGGER, 0, 0)
                         return 1
-                    if self.donut_open:
-                        dx = info.pt.x - (self.donut_x + DONUT_SIZE / 2)
-                        dy = info.pt.y - (self.donut_y + DONUT_SIZE / 2)
-                        if math.hypot(dx, dy) > DONUT_OUTER:
+                    if self.panel_open:
+                        inside = (self.panel_x - 6 <= info.pt.x
+                                  <= self.panel_x + PANEL_W + 6
+                                  and self.panel_y - 6 <= info.pt.y
+                                  <= self.panel_y + PANEL_H + 6)
+                        if not inside:
                             post_message(self.host, WM_APP_OUTSIDE_CLICK, 0, 0)
                 elif message == WM_LBUTTONUP:
                     if self.swallow_next_up:
                         self.swallow_next_up = False
                         return 1
-                elif message == WM_MOUSEWHEEL and self.donut_open:
+                elif message == WM_MOUSEWHEEL and self.panel_open:
                     delta = (int(info.mouseData) >> 16) & 0xFFFF
                     if delta & 0x8000:
                         delta -= 0x10000
@@ -1228,18 +1086,19 @@ class LustreApp:
             if self.demo_until and now >= self.demo_until:
                 self._quit()
                 return
-            if self.donut_open:
-                if self.donut_fade:
-                    self.donut_alpha = min(255, self.donut_alpha + 55)
-                    if self.donut_alpha >= 255:
-                        self.donut_fade = False
-                    if self.donut_img is not None:
-                        show_layered(self.donut, self.donut_img,
-                                     self.donut_x, self.donut_y,
-                                     self.donut_alpha)
-                self._poll_donut_hover()
-                self._poll_donut_keys()
-            elif self.first_run_pending and now >= self.first_run_at:
+            if self.panel_open:
+                if self.panel_dir > 0:
+                    self.panel_alpha = min(255, self.panel_alpha + 46)
+                    if self.panel_alpha >= 255:
+                        self.panel_dir = 0
+                    self._repaint_panel()
+                self._tick_panel_focus()
+                self._poll_panel_hover()
+                self._poll_panel_keys()
+            elif self.panel_dir < 0:
+                self._tick_panel_close()
+            if (not self.panel_open and self.panel_dir >= 0
+                    and self.first_run_pending and now >= self.first_run_at):
                 self._first_run_toast()
 
             if self.toast_visible:
@@ -1255,14 +1114,7 @@ class LustreApp:
                     self._hide_toast()
 
             if self.progress_visible:
-                if self.progress_dirty and now - self.progress_last_render >= 0.05:
-                    self._refresh_progress()
-                if self.progress_hide_at and now >= self.progress_hide_at:
-                    self._hide_progress()
-                    if self.pending_toast is not None:
-                        title, sub, kind = self.pending_toast
-                        self.pending_toast = None
-                        self._show_toast(title, sub, kind)
+                self._tick_progress(now)
         except Exception:
             log("timer failed:\n" + traceback.format_exc())
 
@@ -1283,15 +1135,17 @@ class LustreApp:
             except Exception:
                 log("job event failed:\n" + traceback.format_exc())
 
-    def _poll_donut_hover(self) -> None:
+    def _poll_panel_hover(self) -> None:
         x, y = cursor_pos()
-        center, hover = self._donut_hit(x, y)
-        if center != self.donut_center or hover != self.donut_hover:
-            self.donut_center = center
-            self.donut_hover = hover
-            self._refresh_donut()
+        center, hover = self._panel_hit(x, y)
+        if center == self.panel_center and hover == self.panel_hover:
+            return
+        self.panel_center = center
+        self.panel_hover = hover
+        self.panel_focus = 0.0 if hover >= 0 else 1.0
+        self._refresh_panel(self.panel_focus)
 
-    def _poll_donut_keys(self) -> None:
+    def _poll_panel_keys(self) -> None:
         keys = (VK_ESCAPE, VK_TAB, VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_RETURN)
         for key in keys:
             down = bool(get_async_key(key) & 0x8000)
@@ -1300,43 +1154,49 @@ class LustreApp:
             if not down or was_down:
                 continue
             if key == VK_ESCAPE:
-                self._close_donut()
+                self._close_panel()
                 return
-            if key in (VK_TAB, VK_RIGHT, VK_DOWN):
+            if key == VK_TAB:
                 shift = bool(get_async_key(VK_SHIFT) & 0x8000)
-                self._donut_wheel(-1 if shift else 1)
-            elif key in (VK_LEFT, VK_UP):
-                self._donut_wheel(-1)
+                self._panel_wheel(-1 if shift else 1)
+            elif key == VK_RIGHT:
+                self._panel_wheel(1)
+            elif key == VK_LEFT:
+                self._panel_wheel(-1)
+            elif key == VK_DOWN:
+                self._panel_wheel(render.GRID_COLS)
+            elif key == VK_UP:
+                self._panel_wheel(-render.GRID_COLS)
             elif key == VK_RETURN:
-                self._select_donut()
+                self._select_panel()
                 return
 
     def _outside_click(self) -> None:
-        if not self.donut_open:
+        if not self.panel_open:
             return
-        if time.time() - self.donut_open_at < 0.12:
+        if time.time() - self.panel_open_at < 0.12:
             return
-        self._close_donut()
+        self._close_panel()
 
     def _show_from_second_instance(self) -> None:
         if not self.stage_visible:
             self._show_stage(True)
-        self._open_donut()
+        self._open_panel()
 
-    # --------------------------------------------------------------- donut
+    # --------------------------------------------------------------- panel
 
-    def _toggle_donut(self) -> None:
-        if self.donut_open:
-            self._close_donut()
+    def _toggle_panel(self) -> None:
+        if self.panel_open:
+            self._close_panel()
         else:
-            self._open_donut()
+            self._open_panel()
 
-    def _open_donut(self, x: int | None = None, y: int | None = None,
+    def _open_panel(self, x: int | None = None, y: int | None = None,
                     use_clipboard: bool = True) -> None:
-        if not self.donut or not self.donut_cache:
+        if not self.panel:
             return
-        if self.donut_open:
-            self._close_donut()
+        if self.panel_open:
+            self._close_panel(animate=False)
         if not self.staged and use_clipboard:
             clip = read_clipboard_files()
             if clip:
@@ -1344,111 +1204,139 @@ class LustreApp:
         if x is None or y is None:
             x, y = cursor_pos()
         work = monitor_work_at(x, y)
-        self.donut_x, self.donut_y = clamp_rect(
-            int(x) - DONUT_SIZE // 2, int(y) - DONUT_SIZE // 2,
-            DONUT_SIZE, DONUT_SIZE, work)
-        count = len(self.staged)
-        self.donut_cache.ensure_base(count)
-        self.donut_hover = -1
-        self.donut_center = False
-        self.donut_alpha = 0
-        self.donut_fade = True
-        self.donut_open_at = time.time()
-        self.donut_open = True
+        self.panel_x, self.panel_y = clamp_rect(
+            int(x) - PANEL_W // 2, int(y) - PANEL_H // 2,
+            PANEL_W, PANEL_H, work)
+        self.panel_center_at = (self.panel_x + PANEL_W // 2,
+                                self.panel_y + PANEL_H // 2)
+        self.panel_hover = -1
+        self.panel_center = False
+        self.panel_focus = 1.0
+        self.panel_alpha = 0
+        self.panel_dir = 1
+        self.panel_open_at = time.time()
+        self.panel_open = True
         self.key_prev.clear()
-        self.donut_img = self.donut_cache.get(count, -1, False)
-        if self.donut_img is not None:
-            show_layered(self.donut, self.donut_img, self.donut_x,
-                         self.donut_y, 0)
+        self.panel_img = render.render_panel(count=len(self.staged))
+        show_layered(self.panel, self.panel_img, self.panel_x,
+                     self.panel_y, 0)
         try:
             self.esc_registered = bool(
                 register_hotkey(self.host, HOTKEY_ESC, 0, VK_ESCAPE))
         except Exception:
             self.esc_registered = False
-        log(f"donut opened with {count} file(s)")
+        log(f"panel opened with {len(self.staged)} file(s)")
 
-    def _close_donut(self) -> None:
+    def _close_panel(self, animate: bool = True) -> None:
         if self.esc_registered:
             try:
                 unregister_hotkey(self.host, HOTKEY_ESC)
             except Exception:
                 pass
             self.esc_registered = False
-        if self.donut:
-            show_window(self.donut, SW_HIDE)
-        if self.donut_open:
-            log("donut closed")
-        self.donut_open = False
-        self.donut_fade = False
-        self.donut_hover = -1
-        self.donut_center = False
-        self.donut_img = None
+        if self.panel_open:
+            log("panel closed")
+        self.panel_open = False
+        self.panel_hover = -1
+        self.panel_center = False
         self.key_prev.clear()
+        if animate and self.panel and self.panel_img is not None:
+            self.panel_dir = -1
+        else:
+            self.panel_dir = 0
+            self.panel_img = None
+            if self.panel:
+                show_window(self.panel, SW_HIDE)
 
-    def _refresh_donut(self) -> None:
-        if not self.donut_open or not self.donut_cache:
-            return
-        img = self.donut_cache.get(len(self.staged), self.donut_hover,
-                                   self.donut_center)
-        if img is None:
-            return
-        self.donut_img = img
-        show_layered(self.donut, img, self.donut_x, self.donut_y,
-                     self.donut_alpha)
+    def _tick_panel_close(self) -> None:
+        self.panel_alpha = max(0, self.panel_alpha - 64)
+        if self.panel_alpha <= 0:
+            self.panel_dir = 0
+            self.panel_img = None
+            if self.panel:
+                show_window(self.panel, SW_HIDE)
+        else:
+            self._repaint_panel()
 
-    def _donut_hit(self, x: int, y: int) -> tuple[bool, int]:
-        dx = x - (self.donut_x + DONUT_SIZE / 2)
-        dy = y - (self.donut_y + DONUT_SIZE / 2)
-        r = math.hypot(dx, dy)
-        if r <= DONUT_INNER:
+    def _repaint_panel(self) -> None:
+        if self.panel and self.panel_img is not None:
+            show_layered(self.panel, self.panel_img, self.panel_x,
+                         self.panel_y, self.panel_alpha)
+
+    def _tick_panel_focus(self) -> None:
+        """Ease the focused card in, so the highlight blooms instead of popping."""
+        if self.panel_focus >= 1.0:
+            return
+        self.panel_focus = min(1.0, self.panel_focus + 0.38)
+        self._refresh_panel(self.panel_focus)
+
+    def _refresh_panel(self, focus: float | None = None) -> None:
+        if not (self.panel_open or self.panel_dir < 0) or not self.panel:
+            return
+        self.panel_img = render.render_panel(
+            count=len(self.staged), hover=self.panel_hover,
+            focus=self.panel_focus if focus is None else focus)
+        self._repaint_panel()
+
+    def _panel_hit(self, x: int, y: int) -> tuple[bool, int]:
+        inside = (self.panel_x <= x < self.panel_x + PANEL_W
+                  and self.panel_y <= y < self.panel_y + PANEL_H)
+        if not inside:
+            return False, -1
+        hit = render.panel_hit(x - self.panel_x, y - self.panel_y,
+                              PANEL_W, PANEL_H)
+        if hit == "close":
             return True, -1
-        if r <= DONUT_OUTER:
-            angle = math.degrees(math.atan2(dy, dx))
-            index = int(round((angle + 90) / 45.0)) % len(render.OPTIONS)
-            return False, index
-        return False, -1
+        return False, int(hit) if isinstance(hit, int) else -1
 
-    def _donut_wheel(self, direction: int) -> None:
-        if not self.donut_open:
+    def _panel_wheel(self, direction: int) -> None:
+        if not self.panel_open:
             return
         n = len(render.OPTIONS)
-        if self.donut_center:
-            self.donut_center = False
-            self.donut_hover = 0 if direction > 0 else n - 1
-        elif self.donut_hover < 0:
-            self.donut_hover = 0 if direction > 0 else n - 1
+        if self.panel_hover < 0:
+            self.panel_hover = 0 if direction > 0 else n - 1
         else:
-            self.donut_hover = (self.donut_hover + direction) % n
-        self._refresh_donut()
+            self.panel_hover = max(0, min(n - 1, self.panel_hover + direction))
+        self.panel_focus = 0.0
+        self._refresh_panel(0.0)
 
-    def _select_donut(self) -> None:
-        if not self.donut_open:
+    def _select_panel(self) -> None:
+        if not self.panel_open:
             return
-        if self.donut_center:
-            self._close_donut()
+        if self.panel_center:
+            self._close_panel()
             return
-        if self.donut_hover < 0:
+        if self.panel_hover < 0:
             return
-        action = render.OPTIONS[self.donut_hover][0]
+        action = render.OPTIONS[self.panel_hover][0]
         if self.job_busy:
-            self._close_donut()
+            self._close_panel()
             self._show_toast("One moment",
                              "Lustre is still finishing the last job.")
             return
         files = list(self.staged)
         if not files:
-            cx = self.donut_x + DONUT_SIZE // 2
-            cy = self.donut_y + DONUT_SIZE // 2
-            self._close_donut()
+            cx = self.panel_x + PANEL_W // 2
+            cy = self.panel_y + PANEL_H // 2
+            self._close_panel(animate=False)
             files = pick_files(self.host)
             if not files:
                 return
             if not self._set_staged(files):
                 return
-            self._open_donut(cx, cy, use_clipboard=False)
+            self._open_panel(cx, cy, use_clipboard=False)
             return
-        self._close_donut()
+        self._flash_panel_choice()
+        self._close_panel()
         self._start_job(action, files)
+
+    def _flash_panel_choice(self) -> None:
+        """One lit frame of the chosen card, still visible through the fade."""
+        if not self.panel or self.panel_hover < 0:
+            return
+        self.panel_img = render.render_panel(
+            count=len(self.staged), hover=self.panel_hover, pressed=True)
+        self._repaint_panel()
 
     # --------------------------------------------------------------- stage
 
@@ -1476,11 +1364,9 @@ class LustreApp:
             return False
         self.staged = valid
         self.stage_cache.clear()
-        if self.donut_cache is not None:
-            self.donut_cache.request("base", len(valid))
         self._refresh_stage()
-        if self.donut_open:
-            self._refresh_donut()
+        if self.panel_open:
+            self._refresh_panel()
         return True
 
     def _refresh_stage(self) -> None:
@@ -1532,10 +1418,10 @@ class LustreApp:
             return
         if not self._set_staged(paths):
             return
-        if hwnd == self.donut:
-            self._refresh_donut()
+        if hwnd == self.panel:
+            self._refresh_panel()
         elif hwnd == self.stage:
-            self._open_donut(*cursor_pos(), use_clipboard=False)
+            self._open_panel(*cursor_pos(), use_clipboard=False)
 
     # ------------------------------------------------------------ mouse
 
@@ -1557,20 +1443,20 @@ class LustreApp:
                 if drag["moved"]:
                     self.save_config()
                 else:
-                    self._open_donut(*cursor_pos())
-        elif hwnd == self.donut:
-            self._poll_donut_hover()
-            self._select_donut()
+                    self._open_panel(*cursor_pos())
+        elif hwnd == self.panel:
+            self._poll_panel_hover()
+            self._select_panel()
         elif hwnd == self.toast:
             self._toast_click()
 
     def _on_rbutton_up(self, hwnd: int) -> None:
         if hwnd == self.stage:
-            if self.donut_open:
-                self._close_donut()
+            if self.panel_open:
+                self._close_panel()
             self._stage_menu()
-        elif hwnd == self.donut:
-            self._close_donut()
+        elif hwnd == self.panel:
+            self._close_panel()
         elif hwnd == self.toast:
             self._hide_toast()
 
@@ -1684,7 +1570,7 @@ class LustreApp:
 
     def _menu_command(self, command: int, from_stage: bool) -> None:
         if command == MENU_OPEN:
-            self._open_donut()
+            self._open_panel()
         elif command == MENU_CHOOSE:
             self._choose_files(open_menu=True)
         elif command == MENU_STAGE:
@@ -1701,8 +1587,8 @@ class LustreApp:
             self.staged = []
             self.stage_cache.clear()
             self._refresh_stage()
-            if self.donut_open:
-                self._refresh_donut()
+            if self.panel_open:
+                self._refresh_panel()
         elif command == MENU_QUIT:
             self._quit()
 
@@ -1711,7 +1597,7 @@ class LustreApp:
         if not files:
             return
         if self._set_staged(files) and open_menu:
-            self._open_donut(*cursor_pos(), use_clipboard=False)
+            self._open_panel(*cursor_pos(), use_clipboard=False)
 
     def _change_output(self) -> None:
         folder = pick_folder(self.host)
@@ -1798,7 +1684,7 @@ class LustreApp:
     def _on_tray(self, event: int) -> None:
         event &= 0xFFFF
         if event in (WM_LBUTTONUP, WM_LBUTTONDBLCLK):
-            self._toggle_donut()
+            self._toggle_panel()
         elif event == WM_RBUTTONUP:
             self._tray_menu()
 
@@ -1806,55 +1692,112 @@ class LustreApp:
 
     def _progress_position(self) -> tuple[int, int]:
         work = primary_work()
-        if self.stage_visible:
-            x = self.stage_x + (STAGE_W - PROGRESS_SIZE) // 2
-            y = self.stage_y - PROGRESS_SIZE - 12
+        if self.progress_center is not None:
+            cx, cy = self.progress_center
+            x, y = cx - PROGRESS_W // 2, cy - PROGRESS_H // 2
+        elif self.stage_visible:
+            x = self.stage_x + (STAGE_W - PROGRESS_W) // 2
+            y = self.stage_y - PROGRESS_H - 12
         else:
-            x = work.right - PROGRESS_SIZE - 24
-            y = work.bottom - PROGRESS_SIZE - 24
-        return clamp_rect(x, y, PROGRESS_SIZE, PROGRESS_SIZE, work)
+            x = work.right - PROGRESS_W - 24
+            y = work.bottom - PROGRESS_H - 24
+        return clamp_rect(x, y, PROGRESS_W, PROGRESS_H, work)
 
-    def _show_progress(self) -> None:
+    def _show_progress(self, action: str = "") -> None:
         if not self.progress:
             return
         self.progress_visible = True
+        self.progress_state = "running"
+        self.progress_action = render.action_title(action) if action else ""
         self.progress_pct = 0.0
         self.progress_stage = "Preparing"
         self.progress_detail = ""
+        self.progress_foot = "0%"
+        if len(self.job_files) > 1:
+            self.progress_foot += f" · {len(self.job_files)} files"
+        self.progress_phase = 0.0
         self.progress_dirty = False
-        self.progress_hide_at = 0.0
+        self.progress_hold_until = 0.0
+        self.progress_dir = 1
+        self.progress_alpha = 0
+        # The card appears where the panel was, so the two read as one surface.
+        self.progress_center = self.panel_center_at
         self.progress_x, self.progress_y = self._progress_position()
-        self.progress_img = render.render_progress(
-            PROGRESS_SIZE, 0, "Preparing", "")
+        self._render_progress()
         self.progress_last_render = time.time()
         show_layered(self.progress, self.progress_img,
-                     self.progress_x, self.progress_y)
+                     self.progress_x, self.progress_y, 0)
 
     def _set_progress(self, pct: float, stage: str, detail: str = "") -> None:
-        self.progress_pct = max(0.0, min(100.0, float(pct)))
-        self.progress_stage = clip_text(stage, 28)
-        self.progress_detail = clip_text(detail, 38)
-        self.progress_dirty = True
         if not self.progress_visible:
-            self._show_progress()
+            self._show_progress(self.job_action)
+        self.progress_pct = max(0.0, min(100.0, float(pct)))
+        self.progress_stage = clip_text(stage, 30)
+        self.progress_detail = clip_text(detail, 40)
+        if self.progress_state == "running":
+            self.progress_foot = f"{self.progress_pct:.0f}%"
+            if len(self.job_files) > 1:
+                self.progress_foot += f" · {len(self.job_files)} files"
+        self.progress_dirty = True
+
+    def _render_progress(self) -> None:
+        self.progress_img = render.render_progress(
+            pct=self.progress_pct, stage=self.progress_stage,
+            detail=self.progress_detail, state=self.progress_state,
+            action=self.progress_action, foot=self.progress_foot,
+            phase=self.progress_phase)
 
     def _refresh_progress(self) -> None:
         if not self.progress_visible or not self.progress:
             return
-        self.progress_img = render.render_progress(
-            PROGRESS_SIZE, self.progress_pct,
-            self.progress_stage, self.progress_detail)
+        self._render_progress()
         show_layered(self.progress, self.progress_img,
-                     self.progress_x, self.progress_y)
+                     self.progress_x, self.progress_y, self.progress_alpha)
         self.progress_dirty = False
         self.progress_last_render = time.time()
+
+    def _repaint_progress(self) -> None:
+        if self.progress and self.progress_img is not None:
+            show_layered(self.progress, self.progress_img,
+                         self.progress_x, self.progress_y,
+                         self.progress_alpha)
+
+    def _tick_progress(self, now: float) -> None:
+        """Fade in, animate from real progress, hold the result, fade out."""
+        if self.progress_dir > 0:
+            self.progress_alpha = min(255, self.progress_alpha + 60)
+            if self.progress_alpha >= 255:
+                self.progress_dir = 0
+            self._repaint_progress()
+        elif self.progress_dir < 0:
+            self.progress_alpha = max(0, self.progress_alpha - 52)
+            if self.progress_alpha <= 0:
+                self._hide_progress()
+                if self.pending_toast is not None:
+                    title, sub, kind = self.pending_toast
+                    self.pending_toast = None
+                    self._show_toast(title, sub, kind)
+                return
+            self._repaint_progress()
+        elif self.progress_state == "running":
+            self.progress_phase += 0.045
+            if self.progress_dirty or now - self.progress_last_render >= 0.09:
+                self._refresh_progress()
+        elif self.progress_dirty:
+            self._refresh_progress()
+        if (self.progress_hold_until and now >= self.progress_hold_until
+                and self.progress_dir >= 0):
+            self.progress_hold_until = 0.0
+            self.progress_dir = -1
 
     def _hide_progress(self) -> None:
         if self.progress:
             show_window(self.progress, SW_HIDE)
         self.progress_visible = False
         self.progress_dirty = False
-        self.progress_hide_at = 0.0
+        self.progress_dir = 0
+        self.progress_hold_until = 0.0
+        self.progress_alpha = 255
 
     # -------------------------------------------------------------- toast
 
@@ -1923,8 +1866,7 @@ class LustreApp:
         self.job_files = list(files)
         self.pending_toast = None
         self._hide_toast()
-        self._show_progress()
-        self._set_progress(0, "Preparing", "")
+        self._show_progress(action)
         log(f"job start: {action} on {len(files)} file(s)")
         threading.Thread(target=self._job_worker, args=(action, list(files)),
                          daemon=True, name="lustre-job").start()
@@ -1944,17 +1886,20 @@ class LustreApp:
 
     def _job_done(self, results: list[Path]) -> None:
         self.job_busy = False
-        self.job_files = []
         results = list(results or [])
+        self.progress_state = "done"
         self.progress_pct = 100.0
-        self.progress_stage = "Done"
-        self.progress_detail = ""
+        self.progress_stage = (f"Saved to {friendly_dir(self.output_dir)}"
+                               if results else "Nothing to save")
+        self.progress_detail = (f"{len(results)} file"
+                                f"{'s' if len(results) != 1 else ''}"
+                                if results else "")
+        self.progress_foot = (f"{friendly_dir(self.output_dir)} · click to open"
+                              if results else "Check the source images")
         self.progress_dirty = True
         if self.progress_visible:
             self._refresh_progress()
-            self.progress_hide_at = time.time() + 0.7
-        else:
-            self.progress_hide_at = 0.0
+            self.progress_hold_until = time.time() + 1.2
 
         titles = {
             "cutout": "Background removed",
@@ -1982,6 +1927,7 @@ class LustreApp:
             self.pending_toast = None
             self._show_toast(title, sub, kind)
 
+        self.job_files = []
         self.staged = []
         self.stage_cache.clear()
         self._refresh_stage()
@@ -1990,12 +1936,20 @@ class LustreApp:
     def _job_error(self, message: str, details: str) -> None:
         self.job_busy = False
         self.job_files = []
-        self.pending_toast = None
-        self._hide_progress()
         log("job failed:\n" + (details or message))
-        self._show_toast("Couldn't finish",
-                         clip_text(message or "Something went wrong.", 54),
-                         "error")
+        short = clip_text(message or "Something went wrong.", 60)
+        if self.progress_visible:
+            self.progress_state = "error"
+            self.progress_stage = short
+            self.progress_detail = ""
+            self.progress_foot = "Details in lustre.log"
+            self.progress_dirty = True
+            self._refresh_progress()
+            self.progress_hold_until = time.time() + 2.4
+            self.pending_toast = ("Couldn't finish", short, "error")
+        else:
+            self.pending_toast = None
+            self._show_toast("Couldn't finish", short, "error")
 
     # ------------------------------------------------------------ shutdown
 
@@ -2031,12 +1985,7 @@ class LustreApp:
                 kill_timer(self.host, TIMER_UI)
         except Exception:
             pass
-        try:
-            if self.donut_cache is not None:
-                self.donut_cache.shutdown()
-        except Exception:
-            pass
-        for hwnd in (self.donut, self.progress, self.toast, self.stage):
+        for hwnd in (self.panel, self.progress, self.toast, self.stage):
             try:
                 if hwnd:
                     destroy_window(hwnd)
@@ -2082,10 +2031,10 @@ class LustreApp:
             work = primary_work()
             cx = (work.left + work.right) // 2
             cy = (work.top + work.bottom) // 2
-            self._open_donut(cx, cy, use_clipboard=False)
-            set_cursor_pos(cx, cy - 150)
+            self._open_panel(cx, cy, use_clipboard=False)
+            set_cursor_pos(cx + 40, cy - PANEL_H // 2 + 140)
         elif self.demo == "progress":
-            self._show_progress()
+            self._show_progress("cutout")
             self._set_progress(62, "Removing background", "portrait.jpg")
             self._refresh_progress()
         elif self.demo == "toast":
@@ -2125,7 +2074,7 @@ def main(argv: list[str] | None = None) -> int:
         elif arg in ("-h", "--help"):
             print("Lustre — glossy local image tools\n"
                   "  python lustre.py                 run in the tray\n"
-                  "  python lustre.py --demo-menu     preview the radial menu\n"
+                  "  python lustre.py --demo-menu     preview the selection panel\n"
                   "  python lustre.py --demo-progress preview the progress ring\n"
                   "  python lustre.py --demo-toast    preview a toast\n"
                   "  python lustre.py --demo-job ACTION IMAGE\n"
