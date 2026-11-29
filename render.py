@@ -48,23 +48,25 @@ GRID_COLS = 2
 # ------------------------------------------------------------------- palette
 
 WHITE = (255, 255, 255)
-TEXT = (246, 245, 252)
-TEXT_SOFT = (189, 186, 210)
-TEXT_DIM = (161, 158, 184)
+TEXT = (244, 248, 252)
+TEXT_SOFT = (177, 190, 204)
+TEXT_DIM = (126, 143, 160)
 
-SHEET_TOP = (35, 34, 52)
-SHEET_BOT = (13, 13, 20)
-SHEET_ALPHA = 242
+# Lustre "Prism" palette: graphite glass, cool blue light and a restrained
+# violet secondary accent. High contrast keeps the compact cursor UI readable.
+SHEET_TOP = (29, 39, 52)
+SHEET_BOT = (9, 13, 19)
+SHEET_ALPHA = 246
 
-ACCENT = (124, 106, 255)
-ACCENT_HI = (198, 184, 255)
-ACCENT_LO = (84, 62, 232)
+ACCENT = (102, 190, 244)
+ACCENT_HI = (196, 232, 255)
+ACCENT_LO = (55, 126, 184)
 
-MINT = (94, 231, 186)
-MINT_HI = (188, 255, 234)
+MINT = (100, 225, 190)
+MINT_HI = (198, 255, 235)
 
-ROSE = (255, 122, 148)
-ROSE_HI = (255, 196, 208)
+ROSE = (255, 126, 151)
+ROSE_HI = (255, 205, 216)
 
 STATE_COLORS = {
     "running": (ACCENT, ACCENT_HI),
@@ -73,14 +75,14 @@ STATE_COLORS = {
 }
 STATE_WORDS = {"running": "Working", "done": "Done", "error": "Failed"}
 
-CARD_BODY_TOP = (56, 54, 77, 152)
-CARD_BODY_BOT = (24, 23, 35, 126)
-CARD_BODY_TOP_ON = (137, 118, 255, 216)
-CARD_BODY_BOT_ON = (66, 46, 176, 198)
-CARD_TILE_TOP = (70, 68, 95, 236)
-CARD_TILE_BOT = (36, 35, 50, 236)
-CARD_TILE_TOP_ON = (152, 132, 255, 255)
-CARD_TILE_BOT_ON = (94, 72, 240, 255)
+CARD_BODY_TOP = (49, 67, 85, 176)
+CARD_BODY_BOT = (18, 27, 39, 166)
+CARD_BODY_TOP_ON = (77, 157, 211, 224)
+CARD_BODY_BOT_ON = (36, 93, 145, 216)
+CARD_TILE_TOP = (62, 81, 101, 240)
+CARD_TILE_BOT = (27, 40, 55, 242)
+CARD_TILE_TOP_ON = (104, 190, 242, 255)
+CARD_TILE_BOT_ON = (48, 124, 184, 255)
 
 # ------------------------------------------------------------------- options
 
