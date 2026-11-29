@@ -2,6 +2,14 @@
 
 A tray-resident Windows image utility. Select files in File Explorer, hold Ctrl + Shift and scroll to open a contextual action list; release the modifiers to run the highlighted action on those selected files.
 
+## Visual direction
+
+Lustre uses a dark graphite-glass interface with cool blue highlights, mint success states, soft borders and Merta Sans Semi Bold typography. The compact cursor selector remains the primary interaction; the settings workspace is the larger control surface. The interface is designed to stay legible at desktop scale without relying on excessive glow or constant motion.
+
+## Current scope
+
+Lustre currently focuses on local image workflows: AI background removal, image format conversion (PNG, JPG, WEBP, BMP, TIFF and ICO), and combining selected images into PDF. It supports batch processing and keeps source files local. It is not yet a general-purpose document/archive converter; formats and workflows should only be advertised once their processing engines and regression tests exist.
+
 ## What it does
 
 - **Runs in the background** — lives in the system tray, no window in the taskbar.
