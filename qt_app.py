@@ -158,6 +158,28 @@ class Bridge(QObject):
         }
 
 
+class WorkspaceView(QWebEngineView):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAcceptDrops(True)
+        self.filesDropped = pyqtSignal(list)
+
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+        else:
+            super().dragEnterEvent(event)
+
+    def dropEvent(self, event):
+        paths = [url.toLocalFile() for url in event.mimeData().urls()
+                 if url.isLocalFile() and Path(url.toLocalFile()).is_file()]
+        if paths:
+            self.filesDropped.emit(paths)
+            event.acceptProposedAction()
+        else:
+            super().dropEvent(event)
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -167,8 +189,9 @@ class MainWindow(QMainWindow):
         icon = ROOT / "assets" / "lustre.ico"
         if icon.is_file():
             self.setWindowIcon(QIcon(str(icon)))
-        self.view = QWebEngineView(self)
+        self.view = WorkspaceView(self)
         self.bridge = Bridge(self)
+        self.view.filesDropped.connect(self.bridge.addDroppedFiles)
         self.channel = QWebChannel(self.view.page())
         self.channel.registerObject("lustre", self.bridge)
         self.view.page().setWebChannel(self.channel)
