@@ -57,6 +57,8 @@ if LOG_PATH.exists() and LOG_PATH.stat().st_size > 2_000_000:
 
 _LOG_LOCK = threading.Lock()
 _STDOUT_IS_LOG = False
+_EXPLORER_IMPORT_ERROR: str | None = None
+_EXPLORER_RUNTIME_ERROR: str | None = None
 if sys.stdout is None or sys.stderr is None:
     try:
         _log_stream = open(LOG_PATH, "a", encoding="utf-8", buffering=1)
@@ -580,21 +582,40 @@ def friendly_dir(path: Path) -> str:
 
 
 def read_explorer_selected_files() -> list[Path]:
-    """Read selected files from the foreground Explorer window via Shell COM."""
-    initialized = False
+    """Read selected image files from the foreground Explorer window via pywin32."""
+    global _EXPLORER_IMPORT_ERROR, _EXPLORER_RUNTIME_ERROR
+
+    # A broken/missing pywin32 install cannot recover during this process.
+    # Cache the import failure and log the full traceback once, not per wheel tick.
+    if _EXPLORER_IMPORT_ERROR:
+        return []
     try:
         import pythoncom
         import win32com.client
+    except Exception as exc:
+        _EXPLORER_IMPORT_ERROR = (
+            f"{type(exc).__name__}: {exc} "
+            f"(Python {sys.version.split()[0]}, executable: {sys.executable})"
+        )
+        log("Explorer COM dependency import failed. Install/repair pywin32 "
+            "for this exact Python interpreter; the module is 'pythoncom' "
+            "(not 'pycom').\n" + traceback.format_exc())
+        return []
+
+    initialized = False
+    try:
         pythoncom.CoInitialize()
         initialized = True
         foreground = int(get_foreground_window() or 0)
+        if not foreground:
+            return []
         shell = win32com.client.Dispatch("Shell.Application")
         for window in shell.Windows():
             try:
                 if int(window.HWND) != foreground:
                     continue
                 selected = window.Document.SelectedItems()
-                paths = []
+                paths: list[Path] = []
                 for index in range(selected.Count):
                     item = selected.Item(index)
                     path = Path(str(item.Path))
@@ -602,9 +623,14 @@ def read_explorer_selected_files() -> list[Path]:
                         paths.append(path)
                 return paths
             except Exception:
+                # Other Shell windows may not expose an Explorer selection.
                 continue
     except Exception as exc:
-        log(f"Explorer selection lookup unavailable: {exc}")
+        message = f"{type(exc).__name__}: {exc}"
+        if message != _EXPLORER_RUNTIME_ERROR:
+            _EXPLORER_RUNTIME_ERROR = message
+            log("Explorer COM selection query failed: " + message + "\n"
+                + traceback.format_exc())
     finally:
         if initialized:
             try:

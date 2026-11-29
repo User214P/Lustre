@@ -2,4 +2,4 @@ pillow>=10.0
 numpy>=1.24
 opencv-python>=4.8
 pillow-heif>=0.15
-pywin32>=306; platform_system == "Windows"
+pywin32>=312; platform_system == "Windows"
