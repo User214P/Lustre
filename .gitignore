@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Node.js
+node_modules/
+**/node_modules/
+
+# Environment
+.env
+
+# OS files
+.DS_Store
+Thumbs.db
+ai/*.onnx
